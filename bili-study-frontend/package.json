@@ -1,45 +1,22 @@
 {
   "name": "bili-study-frontend",
-  "version": "0.2.0",
+  "version": "2.0.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "vitest run",
-    "check:keys": "node scripts/check-react-keys.mjs",
-    "check:api": "node scripts/check-api-connectivity.mjs"
+    "test": "vitest run"
   },
   "dependencies": {
-    "@base-ui/react": "^1.7.0",
-    "@hookform/resolvers": "^5.7.1",
-    "@refinedev/core": "5.0.12",
-    "@tanstack/react-query": "^5.101.4",
-    "@uiw/react-md-editor": "^4.1.1",
-    "axios": "^1.20.0",
-    "class-variance-authority": "^0.7.1",
-    "clsx": "^2.1.1",
-    "echarts": "^6.1.0",
-    "lucide-react": "^1.30.0",
     "next": "16.3.6",
     "react": "19.2.8",
-    "react-dom": "19.2.8",
-    "react-hook-form": "^7.85.0",
-    "react-markdown": "^10.1.0",
-    "sonner": "^2.0.8",
-    "tailwind-merge": "^3.6.0",
-    "tw-animate-css": "^1.4.0",
-    "zod": "^4.4.3",
-    "zustand": "^5.0.14"
+    "react-dom": "19.2.8"
   },
   "devDependencies": {
     "@playwright/test": "^1.62.1",
     "@tailwindcss/postcss": "^4",
-    "@tanstack/react-query-devtools": "^5.101.4",
-    "@testing-library/jest-dom": "^7.0.1",
-    "@testing-library/react": "^16.3.2",
-    "@testing-library/user-event": "^14.6.4",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^20",
     "@types/react": "^19",

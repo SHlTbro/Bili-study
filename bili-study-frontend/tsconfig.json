@@ -25,12 +25,6 @@
     "paths": {
       "@/*": [
         "./src/*"
-      ],
-      "@edu/refine-layer": [
-        "./refine-layer/src/index.tsx"
-      ],
-      "@refinedev/core": [
-        "./node_modules/@refinedev/core"
       ]
     }
   },

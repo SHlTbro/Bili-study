@@ -10,7 +10,6 @@ from typing import Any
 from app.common.exceptions import AppException as BizError
 from app.database import execute_write, fetch_all, fetch_one, transaction
 from app.config import settings
-from app.domains.analytics.event_stream import emit_learning_event
 from app.interactive.quiz.schemas import (
     FILL, JUDGE, MATCH, MULTI, Question, SubmitAnswer, SubmitResult,
     WrongBookEntry, WrongBookList, Choice, MatchPair, DRAG_SORT, SINGLE,
@@ -706,12 +705,6 @@ async def submit(user_id: int, payload: SubmitAnswer) -> SubmitResult:
                 return _replay_or_reject(duplicate, request_hash)
         raise
 
-    emit_learning_event("quiz_submit", user_id=user_id, payload={
-        "question_id": q.question_id, "custom_code": q.custom_code,
-        "subject_code": q.subject_code, "question_type": q.question_type,
-        "is_correct": bool(is_correct), "score": float(score),
-        "quiz_answer_session_id": sid,
-    })
     return result
 
 

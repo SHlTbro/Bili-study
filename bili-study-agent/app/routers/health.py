@@ -174,17 +174,6 @@ async def health_detail():
         results["milvus"] = f"error: {str(e)[:100]}"
         all_ok = False
 
-    # 检查 MongoDB
-    try:
-        from app.database import get_mongo_db
-        db = get_mongo_db()
-        await db.command("ping")
-        results["mongodb"] = "ok"
-    except Exception as e:
-        logger.error(f"MongoDB 健康检查失败: {e}")
-        results["mongodb"] = f"error: {str(e)[:100]}"
-        all_ok = False
-
     # 检查 MinIO
     try:
         from app.database import get_minio_client

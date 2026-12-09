@@ -37,7 +37,6 @@ def _hitl_risk_level(tool_name: str) -> str | None:
     """
     from app.ai.hitl_gate import RiskLevel
     from app.ai.permission_gate import classify_tool_intent
-    from app.mcp.executor import _classify_hitl_action
 
     n = (tool_name or "").strip().lower()
     risk_map = {RiskLevel.L1.value: "low", RiskLevel.L2.value: "medium", RiskLevel.L3.value: "high"}
@@ -48,6 +47,4 @@ def _hitl_risk_level(tool_name: str) -> str | None:
         return risk_map[RiskLevel.L2.value]   # 课程/题库写类 → medium（契约原语义保持）
     if cls == "user_write":
         return None                            # 本人低危写（favorite_add 首例）→ 免中断
-    if _classify_hitl_action(n) is not None:
-        return risk_map[RiskLevel.L3.value]   # executor 高风险类（执行/网络/退款/写前缀）→ high
     return None

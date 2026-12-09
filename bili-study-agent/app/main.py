@@ -36,8 +36,8 @@ from app.config import settings
 from app.core.breaker import CircuitOpenError
 from app.core.openapi_shell import install_openapi_shell
 from app.database import (
-    close_milvus, close_minio, close_mongo, close_mysql, close_neo4j, close_redis,
-    init_milvus, init_minio, init_mongo, init_mysql, init_mysql_ro, init_neo4j, init_redis,
+    close_milvus, close_minio, close_mysql, close_neo4j, close_redis,
+    init_milvus, init_minio, init_mysql, init_mysql_ro, init_neo4j, init_redis,
 )
 from app.middleware import (
     TraceMiddleware, AdminAuthMiddleware, RateLimitMiddleware,
@@ -106,17 +106,7 @@ async def lifespan(app: FastAPI):
         if not settings.DEBUG:
             raise
 
-    # 3. MongoDB（虚拟机，对话状态）
-    try:
-        await init_mongo()
-        store_status["mongodb"] = "ok"
-    except Exception as e:
-        logger.warning(f"MongoDB 初始化失败（开发模式可忽略，对话不可用）: {e}")
-        store_status["mongodb"] = f"error: {e}"
-        if not settings.DEBUG:
-            raise
-
-    # 4. MinIO（对象存储，课程视频/课件/题库附件）
+    # 3. MinIO（对象存储，课程视频/课件/题库附件）
     try:
         init_minio()
         store_status["minio"] = "ok"
@@ -189,20 +179,7 @@ async def lifespan(app: FastAPI):
 
     warmup_task = asyncio.create_task(_warmup())
 
-    # ── AI HITL 退款审批：72h 超时升级后台扫描（task28 GWT③） ──
-    # settings.HITL_ESCALATION_AUTO=True 时自动拉起；stop_event 置位在关闭阶段退出。
-    hitl_stop = asyncio.Event()
-    hitl_scan_task = None
-    if settings.HITL_REFUND_ENABLED and settings.HITL_ESCALATION_AUTO:
-        try:
-            from app.domains.trade.refund.hitl_graph import run_escalation_loop
-            hitl_scan_task = asyncio.create_task(run_escalation_loop(stop_event=hitl_stop))
-        except Exception as e:
-            logger.warning(f"AI HITL 超时扫描任务启动失败（跳过，不影响服务）: {e}")
-
-    # ── R01 P0：记忆写队列消费者通电（全仓唯一生产启动点；Dream/HITL 后台循环随之启动）──
-    # audit P0：此前 lifespan 从未调用 start_memory_worker，chat 每轮 LPUSH 进 edu:mem_queue
-    # 后无人消费，user_memory 永不落库。启动失败仅 WARN 不阻断主服务（与存储初始化同语义）。
+    # ── 记忆写队列消费者通电（全仓唯一生产启动点）──
     try:
         from app.ai.memory.service import start_memory_worker
         await start_memory_worker()
@@ -210,28 +187,6 @@ async def lifespan(app: FastAPI):
         logger.warning(
             f"记忆 worker 启动失败（记忆写队列本轮无人消费，降级运行，不影响主服务）: "
             f"{type(e).__name__}: {e}"
-        )
-
-    # ── MCP-TRUTH 接线（修复 audit-rag #6 search_knowledge 空壳）：应用启动给 MCP 内置
-    # search_knowledge 工具注入真实三通道检索后端。此前该注入点全仓零调用，MCP 工具永远返回
-    # 「知识检索后端未接入」降级。失败仅 WARN 不阻断（后端不可用仍走确定性降级纪律）。
-    try:
-        from app.mcp.executor import init_mcp_capabilities
-        await init_mcp_capabilities()
-    except Exception as e:
-        logger.warning(
-            f"MCP search_knowledge 后端接线失败（工具降级为「未接入」返回，不影响主服务）: "
-            f"{type(e).__name__}: {e}"
-        )
-
-    # ── R-M1：学习事件流 worker 通电（Mongo learning_event 旁路异步写，M-1）──
-    # 旁路纪律：启动失败/索引失败仅 WARN 不阻断主服务；写失败熔断自愈（event_stream 内）。
-    try:
-        from app.domains.analytics.event_stream import start_event_worker
-        await start_event_worker()
-    except Exception as e:
-        logger.warning(
-            f"学习事件 worker 启动失败（事件旁路降级停写，主链无感）: {type(e).__name__}: {e}"
         )
 
     # Video knowledge has a durable queue and shares the loaded BGE singleton.
@@ -272,22 +227,6 @@ async def lifespan(app: FastAPI):
         logger.warning("[Lifespan] stop_memory_worker 超时（已强制退出，继续关存储）")
     except Exception as e:
         logger.warning(f"记忆 worker 停止异常（忽略继续关闭）: {type(e).__name__}: {e}")
-    if hitl_scan_task is not None:
-        hitl_stop.set()
-        try:
-            await asyncio.wait_for(hitl_scan_task, timeout=10)
-        except Exception:
-            hitl_scan_task.cancel()
-    # R-M1：先停学习事件 worker（停止 mongo 侧写入），再关存储连接（与记忆 worker 同序语义）
-    try:
-        from app.domains.analytics.event_stream import stop_event_worker
-        residual = await asyncio.wait_for(stop_event_worker(timeout=4.0), timeout=5.0)
-        if residual:
-            logger.warning(f"[Lifespan] 学习事件 worker 停止时队列残留 {residual} 条（旁路事件，允许丢弃）")
-    except asyncio.CancelledError:
-        logger.info("[Lifespan] stop_event_worker 收到 shutdown cancel（已吞）")
-    except Exception as e:
-        logger.warning(f"学习事件 worker 停止异常（忽略继续关闭）: {type(e).__name__}: {e}")
     warmup_task.cancel()
     # ── W-NEXT-OTLP-001：OTLP 导出器关闭（清空缓冲 + state=disabled，lifespan 兜底）──
     try:
@@ -306,7 +245,6 @@ async def lifespan(app: FastAPI):
     logger.info("=== 服务正在关闭 ===")
     for close_fn, name in [
         (close_mysql,   "MySQL"),
-        (close_mongo,   "MongoDB"),
         (lambda: (close_milvus(), None)[0], "Milvus"),
         (lambda: (close_minio(), None)[0], "MinIO"),
         (lambda: (close_neo4j(), None)[0], "Neo4j"),
@@ -648,38 +586,14 @@ from app.interactive.coding.router import router as coding_router
 app.include_router(coding_router, prefix="/api/coding")            # 编程练习（P5 coding 5 API）
 from app.interactive.math.router import router as math_router
 app.include_router(math_router, prefix="/api/math")                # 数学互动（P5 math 3 API）
-from app.community.router import router as community_router
-app.include_router(community_router)                               # 社区论坛（P6 发帖/回帖/反应/排行）
 from app.gamification.router import router as gamification_router
-app.include_router(gamification_router)                            # 成就激励（P6 徽章/积分/等级/排行榜）
-from app.domains.market.router import coupon_router as market_coupon_router
-from app.domains.market.router import favorite_router as market_favorite_router
-app.include_router(market_coupon_router)                           # 优惠券（task16 契约⑦）
-app.include_router(market_favorite_router)                         # 课程收藏（task16 契约⑦）
-from app.domains.trade.order.router import router as order_router
-app.include_router(order_router)                                   # 订单/交易（task17 契约⑧）
-from app.domains.trade.payment.router import router as payment_router
-app.include_router(payment_router)                                 # 支付/交易（task18 契约⑨）
-from app.domains.trade.refund.router import router as refund_router
-from app.domains.trade.refund.router import admin_router as refund_admin_router
-app.include_router(refund_router)                                  # 退款/交易（task19 契约⑩）
-app.include_router(refund_admin_router)                            # 退款审批 stub（task19 HITL 预留）
-from app.admin.trade_admin.router import router as trade_admin_router
-app.include_router(trade_admin_router)                             # 管理端 交易运营聚合（Season-2 需求 A）
+app.include_router(gamification_router)                            # 成就激励（徽章/积分/等级/排行榜）
 from app.domains.enrollment.router import router as enrollment_router
-app.include_router(enrollment_router)                              # 报名/我的班次（task20 契约⑪前段）
+app.include_router(enrollment_router)                              # 报名/我的班次
 from app.domains.learning.router import router as learning_router
-app.include_router(learning_router)                                # 学习/study（task21 契约⑪task21段）
-from app.domains.after_sales.router import router as after_sales_router
-app.include_router(after_sales_router)                             # 售后工单（task22 契约⑫）
-from app.domains.analytics.router import router as analytics_router
-app.include_router(analytics_router)                               # 学习事件分析（R-M1：Mongo learning_event 聚合 M-3）
-from app.mcp.router import router as mcp_router
+app.include_router(learning_router)                                # 学习/study
 from app.ai.memory.router import router as memory_router
-app.include_router(mcp_router)                                     # MCP 导入与集成（P8：server 注册/import/工具列表/测试/日志，管理员专用）
-app.include_router(memory_router)                  # 记忆事件溯源/回滚/历史/Dream（task-M1，纯增量端点）
-# app.include_router(admin_router)                   # 管理端（P7 已在上方分模块引入）
-# app.include_router(mcp_router)                     # MCP 导入（P8 已在上方 include）
+app.include_router(memory_router)                                  # 记忆事件溯源/回滚/历史
 
 
 @app.get("/", tags=["根路径"])

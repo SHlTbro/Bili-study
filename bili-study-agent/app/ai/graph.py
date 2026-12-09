@@ -543,7 +543,7 @@ def _build_tool_services(*, user_id: int, thread_id: str | None, capture: dict |
             return {"docs": [], "graph_entities": [], "error": str(exc)[:200]}
 
     async def call_tool(args: dict | None = None):
-        from app.mcp import executor as _mcp_executor
+        return {"status": "disabled", "content_text": "MCP 工具已在 Bili-Study v2 退役（待 T07 切入 app/ai_engine）"}
 
         args = args or {}
         # task-T1：路由到工具调用闭环（换参→换工具→熔断→人工指南）

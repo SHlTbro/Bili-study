@@ -409,74 +409,25 @@ async def _latest_ts(coll: Any) -> str | None:
 
 
 async def collect_mongo_snapshot() -> dict[str, Any]:
-    """MongoDB 三集合统计（artifacts.files / artifacts.chunks / learning_event）。"""
-    from app.config import settings
-
-    names = ("artifacts.files", "artifacts.chunks", "learning_event")
-    out: dict[str, Any] = {
+    """MongoDB 已按 ADR-0002 退役，保留空壳字段兼容管理端快照结构。"""
+    return {
         "available": False,
-        "database": settings.MONGO_DB,
-        "collections": [{"name": n, "count": None, "latest_ts": None} for n in names],
+        "retired": True,
+        "database": None,
+        "collections": [],
+        "note": "MongoDB retired in v2 (see docs/adr/0002-unified-vm-five-stores-drop-mongodb.md)",
     }
-    try:
-        from app.database import get_mongo_db
-
-        db = get_mongo_db()
-        rows = []
-        for name in names:
-            coll = db[name]
-            try:
-                count = int(await coll.count_documents({}))
-            except Exception:  # noqa: BLE001
-                count = None
-            rows.append({"name": name, "count": count, "latest_ts": await _latest_ts(coll)})
-        out["collections"] = rows
-        out["available"] = True
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(f"[Infra] Mongo 快照失败（分节降级）: {type(exc).__name__}: {exc}")
-        out["error"] = f"{type(exc).__name__}: {str(exc)[:160]}"
-    return out
 
 
 async def collect_learning_event_sample() -> dict[str, Any]:
-    """learning_event 最近 5 条（uid 脱敏）+ 事件流运行态。"""
-    out: dict[str, Any] = {"available": False, "total": None, "items": [], "stream_stats": {}}
-    # 事件流运行态来自进程内 worker，与 mongo 可达性无关 → 先取，保证降级时仍可见
-    try:
-        from app.domains.analytics import event_stream
-
-        out["stream_stats"] = event_stream.stats_snapshot()
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(f"[Infra] event_stream 快照失败: {type(exc).__name__}: {exc}")
-        out["stream_stats"] = {}
-
-    try:
-        from app.database import get_mongo_db
-
-        coll = get_mongo_db()["learning_event"]
-        out["total"] = int(await coll.count_documents({}))
-        cursor = coll.find({}).sort("ts", -1).limit(_MAX_EVENT_ITEMS)
-        items = []
-        async for doc in cursor:
-            payload = doc.get("payload")
-            items.append(
-                {
-                    "ts": _iso(doc.get("ts")) if isinstance(doc.get("ts"), datetime) else (
-                        str(doc.get("ts"))[:32] if doc.get("ts") is not None else None
-                    ),
-                    "type": doc.get("type"),
-                    "user_id_masked": mask_uid(doc.get("user_id")),  # 脱敏：不出原始 uid
-                    "session_id": doc.get("session_id"),
-                    # 只给 payload 的键名，不给值（payload 可能含业务明细；面板只需形状）
-                    "payload_keys": sorted(list(payload.keys()))[:12] if isinstance(payload, dict) else [],
-                }
-            )
-        out["items"] = items
-        out["available"] = True
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(f"[Infra] learning_event 样例失败（分节降级）: {type(exc).__name__}: {exc}")
-        out["error"] = f"{type(exc).__name__}: {str(exc)[:160]}"
-    return out
+    """学习事件 Mongo 旁路已按 ADR-0002 退役，保留空壳字段兼容前端面板。"""
+    return {
+        "available": False,
+        "retired": True,
+        "total": 0,
+        "items": [],
+        "stream_stats": {},
+    }
 
 
 # ============================================================
