@@ -13,7 +13,6 @@ _RESOURCE_HOOKS = {
     "redis": ("init_redis", "close_redis", True),
     "minio": ("init_minio", "close_minio", False),
     "milvus": ("init_milvus", "close_milvus", False),
-    "mongo": ("init_mongo", "close_mongo", True),
     "neo4j": ("init_neo4j", "close_neo4j", False),
 }
 

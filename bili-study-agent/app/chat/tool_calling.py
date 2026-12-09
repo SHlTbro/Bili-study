@@ -479,8 +479,8 @@ async def run_chat_tool_calls(
     if not plans:
         return summaries, "", None
 
-    # 逐一调用
-    from app.mcp import executor as _mcp_executor  # 延迟循环 import
+    # MCP 已在 v2 退役（见 ADR-0004），安全降级不触发工具执行
+    return summaries, "", None
     # W-NEXT-2 步骤2（T4-C1）：写类工具执行前过权限门 —— 与 graph 路径同源消费
     # permission_gate.gate_tool_call（禁两份拷贝）；角色解析惰性且只对写类触发，
     # 只读工具路径**零额外 DB 查询**（生产行为不变）。

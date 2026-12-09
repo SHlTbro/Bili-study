@@ -1,0 +1,57 @@
+name: Bili-Study v2 CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  governance:
+    name: Governance & Anti-Rot
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run repository governance checks
+        run: python scripts/check_project.py --offline
+
+  backend-unit:
+    name: Backend Unit TDD
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install lightweight test runner
+        run: python -m pip install --upgrade pip pytest
+      - name: Run pure unit tests
+        working-directory: bili-study-agent
+        run: pytest tests/unit/test_project_checks.py --noconftest -q
+
+  frontend-build:
+    name: Frontend Build & Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: bili-study-frontend/package-lock.json
+      - name: Install dependencies
+        working-directory: bili-study-frontend
+        run: npm ci --no-audit --no-fund
+      - name: Production build
+        working-directory: bili-study-frontend
+        run: npm run build
+      - name: Lint
+        working-directory: bili-study-frontend
+        run: npm run lint

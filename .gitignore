@@ -1,8 +1,3 @@
-deploy/backups/*.sql
-
-# RAG 大文件测试产物——GitHub 100MB 限制，仅留本地
-test-reports/_task61_docs/
-
 # Local state and private configuration are never release source.
 .env
 .env.*
@@ -14,17 +9,26 @@ test-reports/_task61_docs/
 !**/.env.example
 !**/.env.production.example
 !**/.env.portable.example
+
+# Dependencies, virtualenvs, build outputs
 **/node_modules/
 **/.venv/
 **/.next/
 **/.next-prod/
 **/__pycache__/
 **/*.pyc
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+
+# Logs, reports, runtime artifacts, private keys
 **/*.log
 **/*.pid
-**/.pytest_cache/
+**/logs/
 **/test-reports/
 **/test-results/
+**/artifacts/
+**/data/
 deploy/backups/
 models/
 private/
@@ -32,8 +36,21 @@ private/
 *.key
 *.p12
 *.pfx
+*.mp4
+*.mkv
+*.mov
 
+# SQL dumps (keep schema/migration definitions)
+*.sql
+!deploy/schema*.sql
+!deploy/migrations/*.sql
+
+# Local tool caches
 **/.mimosa/
 **/.archify/
-**/data/
-**/logs/
+**/.opencode/
+**/.ai-hub/
+**/.trae*/
+**/.serena/
+**/.workbuddy/
+**/.claude/

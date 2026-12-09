@@ -24,7 +24,6 @@ from contextlib import asynccontextmanager
 import asyncmy
 from asyncmy.pool import Pool
 from asyncmy.connection import Connection
-from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 from pymilvus import MilvusClient
 from minio import Minio
 
@@ -220,47 +219,7 @@ def get_milvus_client() -> MilvusClient:
 
 
 # ============================================================
-# 3. MongoDB 连接（全局单例，motor 异步驱动）
-# ============================================================
-_mongo_client: AsyncIOMotorClient | None = None
-_mongo_db: AsyncIOMotorDatabase | None = None
-
-
-async def init_mongo():
-    global _mongo_client, _mongo_db
-    logger.info(f"连接 MongoDB: {settings.MONGO_URI}")
-    # DEBUG 模式下用 3s 超时，避免远端 MongoDB 挂掉时 lifespan 卡 30 秒
-    mongo_timeout_ms = 3000 if settings.DEBUG else None
-    mongo_kwargs = {}
-    if mongo_timeout_ms is not None:
-        mongo_kwargs.update(
-            serverSelectionTimeoutMS=mongo_timeout_ms,
-            connectTimeoutMS=mongo_timeout_ms,
-            socketTimeoutMS=mongo_timeout_ms,
-        )
-    _mongo_client = AsyncIOMotorClient(settings.MONGO_URI, **mongo_kwargs)
-    _mongo_db = _mongo_client[settings.MONGO_DB]
-    await _mongo_client.admin.command("ping")
-    logger.info(f"MongoDB 连接成功，数据库: {settings.MONGO_DB}")
-
-
-async def close_mongo():
-    global _mongo_client, _mongo_db
-    if _mongo_client:
-        _mongo_client.close()
-        _mongo_db = None
-        _mongo_client = None
-        logger.info("MongoDB 连接已关闭")
-
-
-def get_mongo_db() -> AsyncIOMotorDatabase:
-    if _mongo_db is None:
-        raise RuntimeError("MongoDB 未初始化，请先调用 init_mongo()")
-    return _mongo_db
-
-
-# ============================================================
-# 4. MinIO 对象存储（全局单例）
+# 3. MinIO 对象存储（全局单例）
 # ============================================================
 _minio_client: Minio | None = None
 
