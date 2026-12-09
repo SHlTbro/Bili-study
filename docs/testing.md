@@ -36,3 +36,23 @@ npm run build
 3. **Real Runtime / Browser Evidence**: Any ticket touching APIs or UI runs real `DEBUG=false` verification (Playwright probe from T03 onwards) with screenshots/logs attached to the PR.
 4. **Adversarial & Dual-Axis Review**: Core tickets (T04–T14) pass `/interrogate` and `/code-review` (Standards + Spec).
 5. **Cleanup**: Close the linked GitHub Issue, `git rm` any temporary `docs/specs/t<NN>.md` in the same PR, and remove merged branches/worktrees.
+
+## 4. Real Browser Verification (T03+)
+
+Real Playwright Chromium verification against `DEBUG=false` (`:9988` backend + `:3322` frontend + `192.168.85.101` VM stores) is standardized in [verify-bili-study](../.cursor/skills/verify-bili-study/SKILL.md) and its [feature verification map](../.cursor/skills/verify-bili-study/features/README.md).
+
+```powershell
+# Optional when bili-study-agent/.venv is absent on the current host:
+# $env:EDU_PYTHON = "<path-to-python311-cuda.exe>"
+
+# Full Launch -> Doctor -> Drive (J1-J4) -> Cleanup run:
+node .cursor/skills/verify-bili-study/scripts/verify.mjs all
+
+# Drive a single journey when an instance is already running:
+node .cursor/skills/verify-bili-study/scripts/verify.mjs doctor --run-id local-check
+node .cursor/skills/verify-bili-study/scripts/verify.mjs drive --run-id local-check --journey j2
+node .cursor/skills/verify-bili-study/scripts/verify.mjs cleanup --run-id local-check
+```
+
+- **Four seeded journeys**: `J1` unauthenticated/student admin guard redirect, `J2` student 4-course (`3189`–`3192`) real MP4 playback (`video.readyState >= 2`, 0 ORB), `J3` admin course compilation & infra panel HTTP `200`, and `J4` manager role boundary (`grayManagerNav` + `admin-users` pre-flight guard + backend `403`).
+- **Proof storage & gitignore**: Run artifacts (`summary.json`, `doctor.json`, `console.jsonl`, `network.jsonl`, `screenshots/*.png`) are written to `test-reports/verify-bili-study/<run-id>/` (ignored by `.gitignore`) and preserved across `cleanup`.
