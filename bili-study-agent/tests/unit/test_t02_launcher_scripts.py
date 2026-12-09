@@ -26,6 +26,10 @@ def test_start_v2_cmd_avoids_docker_desktop_and_enforces_v2_contract() -> None:
     assert r"bili-study-agent\.venv\Scripts\python.exe" in text
     assert "DEBUG=false" in text
     assert "/health/ready" in text
+    assert "/login-register.html" in text
+    assert "r2.status_code==200" in text
+    assert "standalone" not in lowered
+    assert "'dev','-H','127.0.0.1','-p','3322'" in text or "next dev -H 127.0.0.1 -p 3322" in text
     assert "--no-pause" in text
 
 
