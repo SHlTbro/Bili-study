@@ -75,19 +75,9 @@ class ToolMeta:
 async def list_enabled_tool_metas() -> list[ToolMeta]:
     """返回全部启用的工具元信息，供意图识别用。
 
-    CR-WNEXT2-toolcatalog-source：DB（mcp_tool 表）之外，并入 executor 注册面内置工具
-    （calculator/search_knowledge/knowledge_import）——内置工具无 DB 行，天然缺位，
-    不并入则 LLM 可选清单永远不知道这些工具存在。写类工具 knowledge_import 也进清单，
-    但放行仍由已接线的写类权限门（permission_gate/executor `_deny_if_write_class`）裁决。
+    退役表 mcp_tool / mcp_server 已在 v2 精简中移除，直接返回空 DB 行并仅保留内置注册工具。
     """
-    rows = await fetch_all(
-        "SELECT t.id AS tool_id, t.server_id, t.tool_name, t.description, t.input_schema_json, "
-        "       s.server_code AS category "
-        "FROM mcp_tool t "
-        "JOIN mcp_server s ON s.id = t.server_id AND s.yn = 1 AND s.enabled = 1 "
-        "WHERE t.yn = 1 "
-        "ORDER BY s.id, t.id",
-    )
+    rows: list[dict[str, Any]] = []
     out: list[ToolMeta] = []
     seen_names: set[str] = set()
     for r in rows:

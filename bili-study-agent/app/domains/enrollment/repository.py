@@ -93,51 +93,11 @@ class EnrollmentRepo:
         return {int(r["cohort_id"]): (int(r["module_total"]), int(r["session_total"])) for r in rows}
 
     async def get_progress_done(self, cohort_ids: list[int], user_id: int) -> dict[int, tuple[int, int]]:
-        """已学进度：{cohort_id: (session_done, module_done)}。
-
-        session_done = 该生已提交的 session 数（真实提交表）
-        module_done  = 「模块内全部 session 均已提交」的模块数（与进度快照语义一致，R3 修复）
-        """
-        if not cohort_ids:
-            return {}
-        marks = ",".join(["%s"] * len(cohort_ids))
-        session_rows = await fetch_all(
-            "SELECT ccc.cohort_id, COUNT(DISTINCT shs.session_id) AS session_done"
-            " FROM session_homework_submission shs"
-            " JOIN series_cohort_session scs ON scs.id = shs.session_id"
-            " JOIN series_cohort_course ccc ON ccc.id = scs.series_cohort_course_id"
-            f" WHERE shs.user_id=%s AND shs.submit_status='submitted' AND ccc.cohort_id IN ({marks})"
-            " GROUP BY ccc.cohort_id",
-            tuple([int(user_id)] + cohort_ids),
-        )
-        # 模块全部 session 提交判定：逐模块（cohort 内）比较已提交 session 集是否覆盖全部非取消 session
-        module_rows = await fetch_all(
-            "SELECT ccc.cohort_id, ccc.id AS module_id,"
-            " COUNT(DISTINCT scs.id) AS module_sessions,"
-            " COUNT(DISTINCT CASE WHEN shs.id IS NOT NULL THEN scs.id END) AS module_done_sessions"
-            " FROM series_cohort_course ccc"
-            " LEFT JOIN series_cohort_session scs ON scs.series_cohort_course_id = ccc.id"
-            "  AND scs.teaching_status <> 'cancelled'"
-            " LEFT JOIN session_homework_submission shs ON shs.session_id = scs.id"
-            "  AND shs.user_id=%s AND shs.submit_status='submitted'"
-            f" WHERE ccc.cohort_id IN ({marks})"
-            " GROUP BY ccc.cohort_id, ccc.id",
-            tuple([int(user_id)] + cohort_ids),
-        )
-        out: dict[int, tuple[int, int]] = {}
-        for r in session_rows:
-            out[int(r["cohort_id"])] = (int(r["session_done"]), 0)
-        for m in module_rows:
-            cid = int(m["cohort_id"])
-            total = int(m["module_sessions"])
-            done = int(m["module_done_sessions"])
-            if total > 0 and done == total:
-                prev = out.get(cid, (0, 0))
-                out[cid] = (prev[0], prev[1] + 1)
-        return out
+        """退役表 session_homework_submission 已在 v2 精简中移除，降级返回空映射。"""
+        return {}
 
     async def get_progress_snapshot(self, cohort_id: int, user_id: int) -> tuple[list[dict], set[int]]:
-        """进度快照：模块/课次明细 + 该生已提交 session_id 集合。"""
+        """进度快照：模块/课次明细 + 空提交集合（session_homework_submission 已退役）。"""
         modules = await fetch_all(
             "SELECT ccc.id AS module_id, ccc.module_name, ccc.stage_no,"
             " scs.id AS session_id, scs.session_no, scs.session_title, scs.teaching_status"
@@ -147,36 +107,20 @@ class EnrollmentRepo:
             " ORDER BY ccc.stage_no, scs.session_no",
             (cohort_id,),
         )
-        done_rows = await fetch_all(
-            "SELECT DISTINCT shs.session_id FROM session_homework_submission shs"
-            " JOIN series_cohort_session scs ON scs.id = shs.session_id"
-            " JOIN series_cohort_course ccc ON ccc.id = scs.series_cohort_course_id"
-            " WHERE shs.user_id=%s AND shs.submit_status='submitted' AND ccc.cohort_id=%s",
-            (int(user_id), cohort_id),
-        )
-        return modules, {int(r["session_id"]) for r in done_rows}
+        return modules, set()
 
     async def get_next_session(self, cohort_id: int, user_id: int) -> dict | None:
-        """下次课（未提交的 scheduled/in_progress 课次，最早开课）。"""
+        """下次课（scheduled/in_progress 课次，最早开课）。"""
         return await fetch_one(
             "SELECT ccc.cohort_id, ccc.id AS module_id, ccc.module_name,"
             " scs.id AS session_id, scs.session_title, scs.teaching_date, scs.start_time"
             " FROM series_cohort_course ccc"
             " JOIN series_cohort_session scs ON scs.series_cohort_course_id = ccc.id"
             " WHERE ccc.cohort_id=%s AND scs.teaching_status IN ('scheduled','in_progress')"
-            " AND scs.id NOT IN ("
-            "   SELECT shs.session_id FROM session_homework_submission shs"
-            "   WHERE shs.user_id=%s AND shs.submit_status='submitted')"
             " ORDER BY scs.teaching_date, scs.start_time, scs.session_no LIMIT 1",
-            (cohort_id, int(user_id)),
+            (cohort_id,),
         )
 
     async def get_refund_by_order_item(self, order_item_id: int) -> dict | None:
-        """报名关联退款单（refunded 态展示）。"""
-        if order_item_id is None:
-            return None
-        return await fetch_one(
-            "SELECT refund_no, apply_amount, refunded_at FROM refund_request"
-            " WHERE order_item_id=%s AND refund_status IN ('approved','refunded') LIMIT 1",
-            (order_item_id,),
-        )
+        """退役表 refund_request 已在 v2 精简中移除，降级返回 None。"""
+        return None

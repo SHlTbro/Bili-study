@@ -422,29 +422,9 @@ async def get_dashboard(user_id: int, days: int = 7) -> DashboardOut:
     )
     video_map: dict[date, dict] = {r["stat_date"]: r for r in video_rows}
 
-    # ---------- 作业（edu.sql 无 answers_json 列，仅统计提交数和平均分）----------
-    hw_rows = await fetch_all(
-        "SELECT DATE(submitted_at) AS stat_date,"
-        " COUNT(*) AS cnt,"
-        " AVG(COALESCE(total_score,0)) AS avg_score"
-        " FROM session_homework_submission"
-        " WHERE user_id=%s AND DATE(submitted_at)>=%s"
-        " GROUP BY DATE(submitted_at)",
-        (user_id, start_date),
-    )
-    hw_map: dict[date, dict] = {r["stat_date"]: r for r in hw_rows}
-
-    # ---------- 考试（edu.sql 无 answers_json 列，仅统计提交数和平均分）----------
-    exam_rows = await fetch_all(
-        "SELECT DATE(submit_at) AS stat_date,"
-        " COUNT(*) AS cnt,"
-        " AVG(COALESCE(score_value,0)) AS avg_score"
-        " FROM session_exam_submission"
-        " WHERE user_id=%s AND DATE(submit_at)>=%s"
-        " GROUP BY DATE(submit_at)",
-        (user_id, start_date),
-    )
-    exam_map: dict[date, dict] = {r["stat_date"]: r for r in exam_rows}
+    # ---------- 作业 / 考试（退役表已在 v2 精简中移除，降级返回空映射）----------
+    hw_map: dict[date, dict] = {}
+    exam_map: dict[date, dict] = {}
 
     # ---------- 组装 daily 明细（无数据日期补 0）----------
     recent: list[DailyStatItem] = []
@@ -485,16 +465,8 @@ async def get_dashboard(user_id: int, days: int = 7) -> DashboardOut:
     total_days = int(tot_video.get("total_days") or 0)
     total_study_seconds = int(tot_video.get("total_study_seconds") or 0)
 
-    # 累计仅统计提交数
-    total_hw_cnt = await fetch_one(
-        "SELECT COUNT(*) AS cnt FROM session_homework_submission WHERE user_id=%s",
-        (user_id,),
-    ) or {}
-    total_exam_cnt = await fetch_one(
-        "SELECT COUNT(*) AS cnt FROM session_exam_submission WHERE user_id=%s",
-        (user_id,),
-    ) or {}
-    total_submissions = int(total_hw_cnt.get("cnt") or 0) + int(total_exam_cnt.get("cnt") or 0)
+    # 累计作业/考试提交数（退役表已在 v2 精简中移除，降级为 0）
+    total_submissions = 0
 
     # 答题数与正确数：quiz_answer_session（task114 D4）—— 有真实作答明细载体
     q_row = await fetch_one(
@@ -631,19 +603,8 @@ async def get_course_progress(user_id: int, series_id: int | None = None) -> lis
         )
         vp_max = {int(r["session_id"]): int(r["maxpos"] or 0) for r in vp_rows}
 
-    # 取作业完成情况
+    # 作业完成情况（退役表 session_homework_submission 已在 v2 精简中移除，降级为空映射）
     hw_map: dict[int, dict] = {}
-    if all_session_ids:
-        hw_rows = await fetch_all(
-            f"SELECT session_id, total_score, submit_status FROM session_homework_submission "
-            f"WHERE user_id=%s AND session_id IN ({','.join(['%s']*len(all_session_ids))}) "
-            f"ORDER BY submitted_at DESC",
-            (user_id, *all_session_ids),
-        )
-        for r in hw_rows:
-            sid = int(r["session_id"])
-            if sid not in hw_map:
-                hw_map[sid] = dict(r)
 
     # 拼装返回结构：series → 收集该系列下所有 cohort 的 course（扁平化为模块）
     out: list[CourseProgressOut] = []

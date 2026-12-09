@@ -94,12 +94,8 @@ async def _load_authorized_context(session_id: int, user_id: int) -> dict[str, A
             "ORDER BY wb.updated_at DESC LIMIT 5",
             tuple([int(user_id), int(row["module_id"])] + knowledge_codes),
         )
-    goal = await fetch_one(
-        "SELECT g.goal_code,g.goal_name FROM student_profile sp "
-        "JOIN dim_learning_goal g ON g.id=sp.learning_goal_id "
-        "WHERE sp.user_id=%s AND sp.yn=1 AND g.yn=1 LIMIT 1",
-        (int(user_id),),
-    )
+    # 退役表 dim_learning_goal 已在 v2 精简中移除，降级返回 None
+    goal = None
 
     return {
         "user_id": int(user_id),

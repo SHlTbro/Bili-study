@@ -104,15 +104,8 @@ class StudyRepo:
         return out
 
     async def get_homework_done(self, user_id: int, session_ids: list[int]) -> set[int]:
-        if not session_ids:
-            return set()
-        marks = ",".join(["%s"] * len(session_ids))
-        rows = await fetch_all(
-            "SELECT DISTINCT session_id FROM session_homework_submission"
-            f" WHERE user_id=%s AND session_id IN ({marks}) AND submit_status='submitted'",
-            tuple([int(user_id)] + session_ids),
-        )
-        return {int(r["session_id"]) for r in rows}
+        """退役表 session_homework_submission 已在 v2 精简中移除，降级返回空集。"""
+        return set()
 
     # ---------- 会话详情（GWT③/④） ----------
     async def get_session(self, session_id: int) -> dict | None:
