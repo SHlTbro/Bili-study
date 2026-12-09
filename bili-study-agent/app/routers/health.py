@@ -36,8 +36,7 @@ async def health_ready():
     embedding_name = "bge_m3" if backend == "cuda" else "cloud_embed"
     embedding = snapshot.get("components", {}).get(embedding_name, {})
     model_ready = (
-        snapshot.get("finished_at") is not None
-        and embedding.get("ok") is True
+        embedding.get("ok") is True
         and "skipped" not in str(embedding.get("detail", "")).lower()
     )
     if not model_ready:
@@ -52,7 +51,7 @@ async def health_ready():
     # degraded; Pilot still needs Redis for sessions, so apply a strict gate here.
     detail = await health_detail()
     components = detail.get("components", {})
-    required = ("mysql", "milvus", "mongodb", "minio", "redis")
+    required = ("mysql", "milvus", "minio", "neo4j", "redis")
     store_ready: dict[str, bool] = {}
     for name in required:
         component = components.get(name)
@@ -65,8 +64,6 @@ async def health_ready():
         store_ready["milvus"] = store_ready["milvus"] and milvus.get("loaded") is True
         if str(getattr(settings, "ENV_NAME", "")).lower() == "pilot":
             store_ready["milvus"] = store_ready["milvus"] and int(milvus.get("row_count") or 0) > 0
-    if getattr(settings, "NEO4J_ENABLED", True):
-        store_ready["neo4j"] = components.get("neo4j") == "ok"
 
     optional_degraded = [
         name for name in ("reranker_sidecar", "reranker_local")
