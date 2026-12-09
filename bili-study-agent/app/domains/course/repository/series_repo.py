@@ -85,17 +85,10 @@ class SeriesRepo:
             where.append("(s.series_name LIKE %s OR s.description LIKE %s OR s.series_code LIKE %s)")
             args.extend([f"%{keyword}%"] * 3)
 
-        # P1-1（task16 gap）：sort=popular 时把系列实付销量聚合为派生列 sales_count，
-        # 供 _SORT_MAP["popular"] 排序；仅该分支注入，避免非热门需求下为每行跑销量子查询。
-        # harden：销量 = order_item(paid/completed) 经 series_cohort 聚合，全部参数化，无路径注入。
+        # 退役表 order_item 已在 v2 精简中移除，popular 销量占位返回 0
         sales_sel = ""
         if sort == "popular":
-            sales_sel = (
-                "  , (SELECT COUNT(*) FROM order_item oi"
-                "      JOIN series_cohort sc ON sc.id = oi.cohort_id"
-                "      WHERE sc.series_id = s.id AND sc.yn = 1"
-                "        AND oi.order_item_status IN ('paid','completed')) AS sales_count"
-            )
+            sales_sel = "  , 0 AS sales_count"
 
         # 基础行集（派生表 t：系列 + 聚合最低价 + 可选销量，只保留在售）
         base_sql = (

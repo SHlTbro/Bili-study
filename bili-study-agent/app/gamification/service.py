@@ -168,10 +168,10 @@ async def _collect_user_metrics(user_id: int) -> dict[str, int]:
     """各徽章 trigger_rule → 累计进度。"""
     metrics: dict[str, int] = {}
 
-    # 学习时长：learning_daily_summary.study_seconds / 60 + LEARN_MIN 积分的分钟数
+    # 学习时长：从现存 session_video_play.watched_seconds 聚合，与 LEARN_MIN 积分取大值
     r = await fetch_one(
-        "SELECT COALESCE(SUM(study_seconds),0) AS s FROM learning_daily_summary "
-        "WHERE yn=1 AND user_id=%s", (user_id,),
+        "SELECT COALESCE(SUM(watched_seconds),0) AS s FROM session_video_play "
+        "WHERE user_id=%s", (user_id,),
     )
     study_sec_from_summary = int(r["s"] if r else 0)
     r2 = await fetch_one(
@@ -206,44 +206,29 @@ async def _collect_user_metrics(user_id: int) -> dict[str, int]:
     )
     metrics["COURSE_FINISHED"] = int(rc["s"] or 0) if rc else 0
 
-    # VOCAB_MASTERED：MASTERED 的 user_vocab_card 数量或 VOCAB_MASTERED 积分合计
-    r = await fetch_one(
-        "SELECT COUNT(*) c FROM user_vocab_card WHERE user_id=%s AND mastery_status='MASTERED'",
-        (user_id,),
-    )
+    # VOCAB_MASTERED：退役表 user_vocab_card 已移除，仅统计 VOCAB_MASTERED 积分合计
     rv = await fetch_one(
         "SELECT COALESCE(SUM(delta),0) s FROM user_point_log "
         "WHERE user_id=%s AND point_type='VOCAB_MASTERED'",
         (user_id,),
     )
-    metrics["VOCAB_MASTERED"] = max(int(r["c"] or 0) if r else 0,
-                                     int(rv["s"] or 0) if rv else 0)
+    metrics["VOCAB_MASTERED"] = int(rv["s"] or 0) if rv else 0
 
-    # POST_LIKES_TOTAL：个人所有帖子累计获赞或 LIKE_GAIN 积分合计
-    r = await fetch_one(
-        "SELECT COALESCE(SUM(like_count),0) s FROM community_post WHERE yn=1 AND author_id=%s",
-        (user_id,),
-    )
+    # POST_LIKES_TOTAL：退役表 community_post 已移除，仅统计 LIKE_GAIN 积分合计
     rl = await fetch_one(
         "SELECT COALESCE(SUM(delta),0) s FROM user_point_log "
         "WHERE user_id=%s AND point_type='LIKE_GAIN'",
         (user_id,),
     )
-    metrics["POST_LIKES_TOTAL"] = max(int(r["s"] or 0) if r else 0,
-                                       int(rl["s"] or 0) if rl else 0)
+    metrics["POST_LIKES_TOTAL"] = int(rl["s"] or 0) if rl else 0
 
-    # COMMENT_LIKES_TOTAL：个人所有评论累计获赞或 COMMENT_LIKE_GAIN 积分合计
-    r = await fetch_one(
-        "SELECT COALESCE(SUM(like_count),0) s FROM community_comment WHERE yn=1 AND author_id=%s",
-        (user_id,),
-    )
+    # COMMENT_LIKES_TOTAL：退役表 community_comment 已移除，仅统计 COMMENT_LIKE_GAIN 积分合计
     rcl = await fetch_one(
         "SELECT COALESCE(SUM(delta),0) s FROM user_point_log "
         "WHERE user_id=%s AND point_type='COMMENT_LIKE_GAIN'",
         (user_id,),
     )
-    metrics["COMMENT_LIKES_TOTAL"] = max(int(r["s"] or 0) if r else 0,
-                                          int(rcl["s"] or 0) if rcl else 0)
+    metrics["COMMENT_LIKES_TOTAL"] = int(rcl["s"] or 0) if rcl else 0
 
     return metrics
 
@@ -496,9 +481,9 @@ async def _user_metric_value(user_id: int, scope: str, dimension: str) -> int:
         return int(r["s"] or 0) if r else 0
     if dimension == "STUDY_MIN":
         r = await fetch_one(
-            "SELECT COALESCE(SUM(study_seconds),0) s FROM learning_daily_summary "
-            "WHERE yn=1 AND user_id=%s AND stat_date >= %s",
-            (user_id, start.date()),
+            "SELECT COALESCE(SUM(watched_seconds),0) s FROM session_video_play "
+            "WHERE user_id=%s AND started_at >= %s",
+            (user_id, start),
         )
         return int((r["s"] if r else 0) // 60)
     # BADGE_COUNT：不限 scope
@@ -535,10 +520,10 @@ async def _live_ranking(*, scope: str, dimension: str, top_n: int) -> list[dict]
         )
     elif dimension == "STUDY_MIN":
         rows = await fetch_all(
-            "SELECT user_id, COALESCE(FLOOR(SUM(study_seconds)/60),0) AS metric_value "
-            "FROM learning_daily_summary WHERE yn=1 AND stat_date >= %s GROUP BY user_id "
+            "SELECT user_id, COALESCE(FLOOR(SUM(watched_seconds)/60),0) AS metric_value "
+            "FROM session_video_play WHERE started_at >= %s GROUP BY user_id "
             "ORDER BY metric_value DESC LIMIT %s",
-            (start.date(), top_n),
+            (start, top_n),
         )
     else:  # BADGE_COUNT
         rows = await fetch_all(

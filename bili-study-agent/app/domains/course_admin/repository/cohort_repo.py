@@ -82,11 +82,11 @@ class CohortAdminRepo:
             (cohort_id,),
         )
 
-    # ── F-7：外键存在性预校验（把 pymysql FK 1452→全局 50301 误判，提前转为语义 40400）──
+    # ── F-7：外键存在性预校验（退役表 staff_profile / org_campus 降级处理）──
     async def head_teacher_exists(self, staff_id: int) -> bool:
-        """负责人教职工档案存在且在职（staff_profile.yn=1）。"""
+        """负责人用户存在且启用（staff_profile 已退役，改为校验 sys_user.yn=1）。"""
         row = await fetch_one(
-            "SELECT 1 AS ok FROM staff_profile WHERE id = %s AND yn = 1 LIMIT 1",
+            "SELECT 1 AS ok FROM sys_user WHERE id = %s AND yn = 1 LIMIT 1",
             (staff_id,),
         )
         return row is not None
@@ -100,9 +100,5 @@ class CohortAdminRepo:
         return row is not None
 
     async def campus_exists(self, campus_id: int) -> bool:
-        """校区存在且启用（org_campus.yn=1）。"""
-        row = await fetch_one(
-            "SELECT 1 AS ok FROM org_campus WHERE id = %s AND yn = 1 LIMIT 1",
-            (campus_id,),
-        )
-        return row is not None
+        """退役表 org_campus 已在 v2 精简中移除，降级直接放行。"""
+        return True

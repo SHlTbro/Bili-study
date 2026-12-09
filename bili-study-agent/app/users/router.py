@@ -103,23 +103,10 @@ async def get_my_learning_summary(
     )
     active_cohorts_count = cohort_row["active_cohorts_count"] if cohort_row else 0
 
-    # 3. 已提交作业数量
-    hw_row = await fetch_one(
-        "SELECT COUNT(*) AS homework_submitted "
-        "FROM session_homework_submission WHERE user_id = %(user_id)s AND submit_status = 'submitted'",
-        {"user_id": user_id},
-    )
-    homework_submitted = hw_row["homework_submitted"] if hw_row else 0
-
-    # 4. 考试提交数量及平均分
-    exam_row = await fetch_one(
-        "SELECT COUNT(*) AS exam_submitted, "
-        "       COALESCE(AVG(score_value), 0) AS exam_avg_score "
-        "FROM session_exam_submission WHERE user_id = %(user_id)s AND attempt_status = 'submitted'",
-        {"user_id": user_id},
-    )
-    exam_submitted = exam_row["exam_submitted"] if exam_row else 0
-    exam_avg_score = float(exam_row["exam_avg_score"]) if exam_row else 0.0
+    # 3/4. 作业与考试提交表已在 v2 精简中退役，降级返回 0
+    homework_submitted = 0
+    exam_submitted = 0
+    exam_avg_score = 0.0
 
     return ok(data={
         "total_watched_seconds": total_watched_seconds,

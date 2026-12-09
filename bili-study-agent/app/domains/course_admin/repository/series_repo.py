@@ -154,25 +154,14 @@ class SeriesAdminRepo:
         )
 
     async def count_references(self, series_id: int) -> dict:
-        """外键引用计数：全部班次行（含软删 yn=0，FK 仍绑定）+ 经班次的订单明细。
-
-        用于 hard delete 前置校验——任一 > 0 即禁止真删：
-        series_cohort 即使 yn=0 仍持有指向 series 的外键，物理删除 series 会触发
-        外键冲突，故与活动班次同等对待，绝不静默放行。
-        """
+        """外键引用计数：全部班次行（含软删 yn=0，FK 仍绑定）；退役表 order_item 降级为 0。"""
         cohorts_row = await fetch_one(
             "SELECT COUNT(*) AS cnt FROM series_cohort WHERE series_id = %s",
             (series_id,),
         )
-        orders_row = await fetch_one(
-            "SELECT COUNT(*) AS cnt FROM order_item oi "
-            "JOIN series_cohort sc ON oi.cohort_id = sc.id "
-            "WHERE sc.series_id = %s",
-            (series_id,),
-        )
         cohorts = int(cohorts_row["cnt"]) if cohorts_row else 0
-        orders = int(orders_row["cnt"]) if orders_row else 0
-        return {"cohorts": cohorts, "orders": orders, "total": cohorts + orders}
+        orders = 0
+        return {"cohorts": cohorts, "orders": orders, "total": cohorts}
 
     async def physical_delete(self, series_id: int) -> int:
         """物理真删系列（仅 ADMIN 且 count_references 为零时调用）。"""

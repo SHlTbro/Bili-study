@@ -47,12 +47,8 @@ class SessionAdminRepo:
         )
 
     async def room_exists(self, room_id: int) -> bool:
-        """F-7：教室存在且启用（org_classroom.yn=1），供 room_id 外键预校验。"""
-        row = await fetch_one(
-            "SELECT 1 AS ok FROM org_classroom WHERE id = %s AND yn = 1 LIMIT 1",
-            (room_id,),
-        )
-        return row is not None
+        """退役表 org_classroom 已在 v2 精简中移除，降级直接放行。"""
+        return True
 
     async def insert(self, data: dict) -> int:
         return await execute_write(
@@ -83,12 +79,8 @@ class SessionAdminRepo:
             tuple(args),
         )
 
-    # 引用 series_cohort_session 的子表单（实时 DB information_schema 实测，2026-09-04）
-    _CHILD_TABLES = (
-        "session_asset", "session_attendance", "session_exam", "session_homework",
-        "session_homework_submission", "session_teacher_rel", "risk_alert_event",
-        "teacher_compensation_item",
-    )
+    # 引用 series_cohort_session 的活跃子表（已移除 v2 精简中退役的子表）
+    _CHILD_TABLES = ("session_asset",)
 
     async def count_references(self, session_id: int) -> dict:
         """外键引用计数：全部子表中引用本课次的记录总数。
