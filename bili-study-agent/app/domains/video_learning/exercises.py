@@ -214,3 +214,599 @@ async def question_evidence(bank_id: int, question_code: str) -> dict | None:
     if not 0<=index<len(package['questions']):raise ValueError('Video question ordinal is invalid')
     q=package['questions'][index]
     return {k:row[k] for k in ('video_id','session_id','series_id','generation','artifact_sha256')} | {k:q[k] for k in ('node_id','start_seconds','end_seconds')}
+
+
+# =====================================================================
+# T09 V2: Dual-verify generation persistence, funnel queries, & review
+# =====================================================================
+
+import asyncio
+from collections import Counter
+from dataclasses import dataclass
+import logging
+import random
+import secrets
+from typing import Any
+from uuid import uuid4
+
+from app.common.exceptions import AppException
+from app.database import fetch_all
+from app.services.source_asset_store import SourceAssetStore
+from .bloom_schemas import (
+    AttemptDecision,
+    PIPELINE_VARIANT_V2,
+    ReviewStatus,
+    SlotOutcome,
+    SourceWindow,
+)
+from .exercise_pipeline import (
+    BloomSlot,
+    V2Agents,
+    extract_source_windows,
+    plan_bloom_slots,
+    verify_question_slot,
+)
+from .publication import _read_verified_artifact, get_video_publication
+
+_v2_logger = logging.getLogger(__name__)
+_V2_RUNS_MAX = 200
+_V2_RUNS: dict[str, dict[str, Any]] = {}
+
+
+@dataclass(frozen=True)
+class V2RunContext:
+    """In-memory execution context handed off from POST 202 to BackgroundTasks."""
+
+    run_id: str
+    video_id: int
+    artifact: VideoArtifact
+    windows: list[SourceWindow]
+    slots: list[BloomSlot]
+    seed: int
+    created_by: int
+
+
+def _register_v2_run(entry: dict[str, Any]) -> None:
+    if len(_V2_RUNS) >= _V2_RUNS_MAX:
+        oldest_key = next(iter(_V2_RUNS))
+        _V2_RUNS.pop(oldest_key, None)
+    _V2_RUNS[entry["run_id"]] = entry
+
+
+async def start_v2_run(
+    video_id: int,
+    *,
+    count: int,
+    seed: int | None,
+    created_by: int,
+) -> tuple[dict[str, Any], V2RunContext]:
+    """Synchronously validate READY publication and plan Bloom slots for async V2 execution."""
+    if video_id <= 0:
+        raise AppException("40000", "video_id 必须为正整数", http_status=400)
+    row = await get_video_publication(video_id)
+    if not row:
+        raise AppException("40900", "视频尚无正式 READY 资料", http_status=409)
+
+    artifact = await asyncio.to_thread(_read_verified_artifact, SourceAssetStore(), row)
+    windows = extract_source_windows(artifact)
+    if not windows:
+        raise AppException("40900", "视频缺少可用的字幕时间窗口", http_status=409)
+
+    slots = plan_bloom_slots(windows, total_count=count)
+    run_id = uuid4().hex
+    resolved_seed = seed if seed is not None else secrets.randbelow(2**31)
+    planned_slots = [
+        {
+            "slot_index": s.slot_index,
+            "bloom_level": s.bloom_level.value,
+            "suggested_window_id": s.suggested_window_id,
+        }
+        for s in slots
+    ]
+    _register_v2_run(
+        {
+            "run_id": run_id,
+            "video_id": video_id,
+            "artifact_sha256": artifact.artifact_sha256,
+            "seed": resolved_seed,
+            "status": "running",
+            "error": None,
+            "planned_slots": planned_slots,
+        }
+    )
+    payload = {
+        "run_id": run_id,
+        "video_id": video_id,
+        "artifact_sha256": artifact.artifact_sha256,
+        "seed": resolved_seed,
+        "status": "running",
+        "planned_slots": planned_slots,
+    }
+    ctx = V2RunContext(
+        run_id=run_id,
+        video_id=video_id,
+        artifact=artifact,
+        windows=windows,
+        slots=slots,
+        seed=resolved_seed,
+        created_by=created_by,
+    )
+    return payload, ctx
+
+
+async def execute_v2_run(ctx: V2RunContext, agents: V2Agents) -> None:
+    """Run all planned slots concurrently and persist audit/questions in one transaction."""
+    try:
+        outcomes = list(
+            await asyncio.gather(
+                *(
+                    verify_question_slot(
+                        slot,
+                        windows=ctx.windows,
+                        artifact=ctx.artifact,
+                        generator=agents.generator,
+                        solver=agents.solver,
+                        critic=agents.critic,
+                        rng=random.Random(f"{ctx.seed}:{slot.slot_index}"),
+                    )
+                    for slot in ctx.slots
+                )
+            )
+        )
+        await persist_v2_run(
+            run_id=ctx.run_id,
+            video_id=ctx.video_id,
+            artifact=ctx.artifact,
+            outcomes=outcomes,
+            seed=ctx.seed,
+            generator_model=agents.generator_model,
+            created_by=ctx.created_by,
+        )
+        if ctx.run_id in _V2_RUNS:
+            _V2_RUNS[ctx.run_id]["status"] = "completed"
+    except Exception as exc:
+        _v2_logger.exception("V2 exercise run %s failed", ctx.run_id)
+        if ctx.run_id in _V2_RUNS:
+            _V2_RUNS[ctx.run_id]["status"] = "failed"
+            _V2_RUNS[ctx.run_id]["error"] = f"{type(exc).__name__}: {exc}"[:300]
+
+
+def _serialize_critic_scores(critic: Any) -> str | None:
+    if critic is None:
+        return None
+    return json.dumps(
+        {
+            "faithfulness": critic.faithfulness,
+            "uniqueness": critic.uniqueness,
+            "bloom_alignment": critic.bloom_alignment,
+            "predicted_bloom": critic.predicted_bloom.value,
+            "model_claimed_pass": critic.model_claimed_pass,
+        },
+        ensure_ascii=False,
+    )
+
+
+async def persist_v2_run(
+    *,
+    run_id: str,
+    video_id: int,
+    artifact: VideoArtifact,
+    outcomes: list[SlotOutcome],
+    seed: int,
+    generator_model: str,
+    created_by: int,
+) -> dict[str, Any]:
+    """Atomically persist all slot attempts to exercise_generation_audit and accepted questions."""
+    bank_code = f"vk2_{video_id}_{run_id}"[:64]
+    accepted_outcomes = [o for o in outcomes if o.status == "accepted" and o.question is not None]
+    persisted_qids: list[int] = []
+
+    async with transaction() as (_, cur):
+        for outcome in outcomes:
+            for attempt in outcome.attempts:
+                critic_json = _serialize_critic_scores(attempt.critic)
+                payload_json = json.dumps(
+                    {
+                        "slot_index": outcome.slot_index,
+                        "action": attempt.action.value,
+                        "seed": seed,
+                        "failure_reasons": attempt.failure_reasons,
+                        "solver_verdicts": [v.model_dump(mode="json") for v in attempt.solver_verdicts],
+                        "candidate": attempt.candidate,
+                    },
+                    ensure_ascii=False,
+                )
+                reject_reason = "; ".join(attempt.failure_reasons)[:512] if attempt.failure_reasons else None
+                await cur.execute(
+                    "INSERT INTO exercise_generation_audit "
+                    "(video_id, artifact_sha256, run_id, pipeline_variant, bloom_level, source_window_id, "
+                    "decision, reject_stage, reject_reason, attempt_no, critic_scores_json, "
+                    "candidate_payload_json, generator_model) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (
+                        video_id,
+                        artifact.artifact_sha256,
+                        run_id,
+                        PIPELINE_VARIANT_V2,
+                        outcome.bloom_level.value,
+                        attempt.source_window_id,
+                        attempt.decision.value,
+                        attempt.reject_stage,
+                        reject_reason,
+                        attempt.attempt_no,
+                        critic_json,
+                        payload_json,
+                        generator_model[:128],
+                    ),
+                )
+
+        if accepted_outcomes:
+            await cur.execute(
+                "SELECT sv.id, sa.session_id FROM session_video sv "
+                "JOIN session_asset sa ON sa.id=sv.asset_id WHERE sv.id=%s FOR UPDATE",
+                (video_id,),
+            )
+            video_row = await cur.fetchone()
+            if not video_row:
+                raise ValueError(f"session_video {video_id} not found")
+            session_id = int(video_row[1])
+
+            await cur.execute(
+                "SELECT ccc.id, ccc.module_code, ccc.module_name, s.institution_id, s.id "
+                "FROM series_cohort_session scs "
+                "JOIN series_cohort_course ccc ON ccc.id=scs.series_cohort_course_id "
+                "JOIN series_cohort c ON c.id=ccc.cohort_id "
+                "JOIN series s ON s.id=c.series_id "
+                "WHERE scs.id=%s",
+                (session_id,),
+            )
+            course = await cur.fetchone()
+            if not course:
+                raise ValueError("Lesson no longer exists")
+
+            await cur.execute(
+                "SELECT category_id FROM series_category_rel WHERE series_id=%s ORDER BY category_id LIMIT 1",
+                (course[4],),
+            )
+            category = await cur.fetchone()
+            if not category:
+                await cur.execute("SELECT id FROM dim_course_category WHERE yn=1 ORDER BY id LIMIT 1")
+                category = await cur.fetchone()
+            if not category:
+                raise ValueError("Course category is unavailable")
+
+            await cur.execute("SELECT id FROM dim_question_type WHERE type_code='single_choice' LIMIT 1")
+            qtype = await cur.fetchone()
+            if not qtype:
+                raise ValueError("Single-choice question type is unavailable")
+
+            bank_name = (artifact.summary.title + " · V2 布鲁姆习题")[:128]
+            await cur.execute(
+                "INSERT INTO question_bank (institution_id,category_id,bank_code,bank_name,yn,created_at,updated_at) "
+                "VALUES (%s,%s,%s,%s,1,NOW(),NOW())",
+                (course[3], category[0], bank_code, bank_name),
+            )
+            bank_id = cur.lastrowid
+
+            await cur.execute("SELECT id,label,yn FROM graph_node WHERE code=%s FOR UPDATE", (course[1],))
+            module = await cur.fetchone()
+            if module and (module[1] != "CourseModule" or not module[2]):
+                raise ValueError("Course graph code conflicts")
+            if not module:
+                await cur.execute(
+                    "INSERT INTO graph_node (label,code,name,subject_code,yn) "
+                    "VALUES ('CourseModule',%s,%s,'video_topics',1)",
+                    (course[1], course[2]),
+                )
+                module_id = cur.lastrowid
+            else:
+                module_id = module[0]
+
+            for outcome in accepted_outcomes:
+                q = outcome.question
+                assert q is not None
+                kp_code = f"vk_{video_id}_{artifact.artifact_sha256[:16]}_{_digest(q.node_id.encode())[:12]}"
+                await cur.execute("SELECT id FROM graph_node WHERE code=%s", (kp_code,))
+                kp = await cur.fetchone()
+                if not kp:
+                    node_name = next(
+                        (
+                            c.title
+                            for idx_c, c in enumerate(artifact.chapters)
+                            if c.start <= q.start_seconds
+                            and (
+                                idx_c == len(artifact.chapters) - 1
+                                or artifact.chapters[idx_c + 1].start > q.start_seconds
+                            )
+                        ),
+                        artifact.chapters[0].title if artifact.chapters else "视频知识点",
+                    )
+                    await cur.execute(
+                        "INSERT INTO graph_node (label,code,name,subject_code,parent_id,properties_json,yn) "
+                        "VALUES ('KnowledgePoint',%s,%s,'video_topics',%s,%s,1)",
+                        (
+                            kp_code,
+                            node_name[:128],
+                            module_id,
+                            json.dumps(
+                                {
+                                    "source": "video_generated_v2",
+                                    "video_id": video_id,
+                                    "generation": artifact.content_sha256,
+                                    "artifact_sha256": artifact.artifact_sha256,
+                                    "node_id": q.node_id,
+                                },
+                                ensure_ascii=False,
+                            ),
+                        ),
+                    )
+
+                q_code = f"{bank_code}_q{outcome.slot_index + 1:02d}"
+                options_json = json.dumps(
+                    [{"label": o.label, "content": o.content} for o in q.options],
+                    ensure_ascii=False,
+                )
+                analysis = (
+                    q.analysis
+                    + f"\n\n视频依据：{q.start_seconds:.2f}–{q.end_seconds:.2f} 秒。\n原文："
+                    + q.evidence_quote
+                )
+                await cur.execute(
+                    "INSERT INTO question (bank_id,question_code,question_type_id,stem,options_json,answer_text,analysis_text,yn,created_at,updated_at) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,1,NOW(),NOW())",
+                    (bank_id, q_code, qtype[0], q.stem, options_json, q.answer, analysis),
+                )
+                qid = int(cur.lastrowid)
+                persisted_qids.append(qid)
+
+                await cur.execute(
+                    "INSERT INTO quiz_question_publication "
+                    "(question_id,course_id,question_version,subject_code,difficulty,source,review_status,published_at,reviewer_user_id,content_authorization_ref,created_at,updated_at) "
+                    "VALUES (%s,%s,%s,'video_topics',%s,'video_generated_v2','DRAFT',NULL,NULL,%s,NOW(),NOW())",
+                    (qid, course[0], run_id, q.bloom_level.value, "Video artifact " + artifact.artifact_sha256),
+                )
+                await cur.execute(
+                    "INSERT INTO quiz_question_kp (question_id,knowledge_code) VALUES (%s,%s)",
+                    (qid, kp_code),
+                )
+
+                distractors_map = {
+                    o.label: {
+                        "misconception_type": o.misconception_type.value if o.misconception_type else None,
+                        "misconception_label": o.misconception_label,
+                        "remediation_hint": o.remediation_hint,
+                    }
+                    for o in q.options
+                    if o.label != q.answer
+                }
+                final_critic = outcome.attempts[-1].critic
+                final_critic_json = _serialize_critic_scores(final_critic)
+                await cur.execute(
+                    "INSERT INTO question_bloom_meta "
+                    "(question_id,video_id,artifact_sha256,bloom_level,source_window_id,node_id,start_ms,end_ms,"
+                    "evidence_quote,distractor_misconceptions_json,critic_scores_json,blind_solver_passed,generator_model,review_status) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,%s,%s)",
+                    (
+                        qid,
+                        video_id,
+                        artifact.artifact_sha256,
+                        q.bloom_level.value,
+                        q.source_window_id,
+                        q.node_id,
+                        q.start_ms,
+                        q.end_ms,
+                        q.evidence_quote,
+                        json.dumps(distractors_map, ensure_ascii=False),
+                        final_critic_json,
+                        generator_model[:128],
+                        ReviewStatus.AUTO_VERIFIED.value,
+                    ),
+                )
+
+    return {"bank_code": bank_code, "question_ids": persisted_qids}
+
+
+def _parse_json_col(raw: Any) -> Any:
+    if raw is None or not isinstance(raw, str):
+        return raw
+    return json.loads(raw)
+
+
+async def get_v2_run(video_id: int, run_id: str) -> dict[str, Any]:
+    """Return V2 generation run status, quality funnel, slot trajectories, and persisted questions."""
+    rows = await fetch_all(
+        "SELECT id, video_id, artifact_sha256, run_id, pipeline_variant, bloom_level, "
+        "source_window_id, decision, reject_stage, reject_reason, attempt_no, "
+        "critic_scores_json, candidate_payload_json, generator_model "
+        "FROM exercise_generation_audit "
+        "WHERE video_id=%s AND run_id=%s ORDER BY id ASC",
+        (video_id, run_id),
+    )
+    mem_entry = _V2_RUNS.get(run_id)
+    if not rows:
+        if mem_entry is not None and mem_entry["video_id"] == video_id:
+            return {
+                "run_id": run_id,
+                "video_id": video_id,
+                "artifact_sha256": mem_entry["artifact_sha256"],
+                "status": mem_entry["status"],
+                "error": mem_entry["error"],
+                "seed": mem_entry["seed"],
+                "funnel": None,
+                "slots": [],
+                "questions": [],
+            }
+        raise AppException("40440", "未找到该 V2 出题任务", http_status=404)
+
+    slots_map: dict[int, dict[str, Any]] = {}
+    repairs = 0
+    window_switches = 0
+    rejections_by_stage: Counter[str] = Counter()
+    seed_val: int | None = mem_entry["seed"] if mem_entry else None
+
+    for r in rows:
+        payload = _parse_json_col(r["candidate_payload_json"]) or {}
+        slot_index = int(payload.get("slot_index", 0))
+        action = str(payload.get("action", "initial"))
+        if seed_val is None and "seed" in payload:
+            seed_val = int(payload["seed"])
+        if action == "repair":
+            repairs += 1
+        elif action == "window_switch":
+            window_switches += 1
+        if r["decision"] != AttemptDecision.ACCEPTED.value and r["reject_stage"]:
+            rejections_by_stage[str(r["reject_stage"])] += 1
+
+        slot_bucket = slots_map.setdefault(
+            slot_index,
+            {
+                "slot_index": slot_index,
+                "bloom_level": r["bloom_level"],
+                "status": "eliminated",
+                "attempts": [],
+            },
+        )
+        if r["decision"] == AttemptDecision.ACCEPTED.value:
+            slot_bucket["status"] = "accepted"
+        slot_bucket["attempts"].append(
+            {
+                "attempt_no": int(r["attempt_no"]),
+                "action": action,
+                "source_window_id": r["source_window_id"],
+                "decision": r["decision"],
+                "reject_stage": r["reject_stage"],
+                "reject_reason": r["reject_reason"],
+                "critic_scores": _parse_json_col(r["critic_scores_json"]),
+            }
+        )
+
+    slots_list = [slots_map[idx] for idx in sorted(slots_map)]
+    accepted_slots = sum(1 for s in slots_list if s["status"] == "accepted")
+    planned_slots = len(slots_list)
+    first_pass_accepted = sum(
+        1 for s in slots_list if s["status"] == "accepted" and len(s["attempts"]) == 1
+    )
+    funnel = {
+        "planned_slots": planned_slots,
+        "accepted_slots": accepted_slots,
+        "eliminated_slots": planned_slots - accepted_slots,
+        "attempts_total": len(rows),
+        "first_pass_accepted": first_pass_accepted,
+        "repairs": repairs,
+        "window_switches": window_switches,
+        "rejections_by_stage": dict(rejections_by_stage),
+    }
+
+    bank_code = f"vk2_{video_id}_{run_id}"[:64]
+    q_rows = await fetch_all(
+        "SELECT q.id AS question_id, q.question_code, q.stem, q.options_json, q.answer_text, q.analysis_text, "
+        "m.bloom_level, m.source_window_id, m.start_ms, m.end_ms, m.evidence_quote, "
+        "m.distractor_misconceptions_json, m.critic_scores_json, m.review_status "
+        "FROM question_bank qb "
+        "JOIN question q ON q.bank_id = qb.id "
+        "JOIN question_bloom_meta m ON m.question_id = q.id "
+        "WHERE qb.bank_code = %s "
+        "ORDER BY q.question_code ASC",
+        (bank_code,),
+    )
+    questions: list[dict[str, Any]] = []
+    for qr in q_rows:
+        q_code = str(qr["question_code"])
+        suffix = q_code.rsplit("_q", 1)[-1]
+        slot_index = int(suffix) - 1 if suffix.isdigit() else 0
+        raw_opts = _parse_json_col(qr["options_json"]) or []
+        misc_map = _parse_json_col(qr["distractor_misconceptions_json"]) or {}
+        merged_opts = []
+        for opt in raw_opts:
+            lbl = opt["label"]
+            misc = misc_map.get(lbl) or {}
+            merged_opts.append(
+                {
+                    "label": lbl,
+                    "content": opt["content"],
+                    "misconception_type": misc.get("misconception_type"),
+                    "misconception_label": misc.get("misconception_label"),
+                    "remediation_hint": misc.get("remediation_hint"),
+                }
+            )
+        questions.append(
+            {
+                "question_id": int(qr["question_id"]),
+                "slot_index": slot_index,
+                "bloom_level": qr["bloom_level"],
+                "stem": qr["stem"],
+                "options": merged_opts,
+                "answer": qr["answer_text"],
+                "analysis": qr["analysis_text"],
+                "source_window_id": int(qr["source_window_id"]),
+                "start_ms": int(qr["start_ms"]),
+                "end_ms": int(qr["end_ms"]),
+                "evidence_quote": qr["evidence_quote"],
+                "critic_scores": _parse_json_col(qr["critic_scores_json"]),
+                "review_status": qr["review_status"],
+            }
+        )
+
+    return {
+        "run_id": run_id,
+        "video_id": video_id,
+        "artifact_sha256": rows[0]["artifact_sha256"],
+        "status": "completed",
+        "error": None,
+        "seed": seed_val,
+        "funnel": funnel,
+        "slots": slots_list,
+        "questions": questions,
+    }
+
+
+async def review_v2_question(
+    question_id: int,
+    target: ReviewStatus,
+    reviewer_id: int,
+) -> dict[str, Any]:
+    """Transition a V2 question from auto_verified to teacher_approved / teacher_rejected."""
+    if target not in (ReviewStatus.TEACHER_APPROVED, ReviewStatus.TEACHER_REJECTED):
+        raise AppException("40000", "非法的审核目标状态", http_status=400)
+
+    async with transaction() as (_, cur):
+        await cur.execute(
+            "SELECT review_status FROM question_bloom_meta WHERE question_id=%s FOR UPDATE",
+            (question_id,),
+        )
+        row = await cur.fetchone()
+        if not row:
+            raise AppException("40440", "题目不存在或非 V2 布鲁姆题目", http_status=404)
+
+        current = ReviewStatus(str(row[0]))
+        if current == target:
+            return {"question_id": question_id, "review_status": current.value}
+        if current != ReviewStatus.AUTO_VERIFIED:
+            raise AppException(
+                "40900",
+                f"当前审核状态为 {current.value}，不可变更为 {target.value}",
+                http_status=409,
+            )
+
+        await cur.execute(
+            "UPDATE question_bloom_meta "
+            "SET review_status=%s, reviewer_user_id=%s, reviewed_at=NOW(6) "
+            "WHERE question_id=%s",
+            (target.value, reviewer_id, question_id),
+        )
+        if target == ReviewStatus.TEACHER_APPROVED:
+            await cur.execute(
+                "UPDATE quiz_question_publication "
+                "SET review_status='PUBLISHED', published_at=NOW(), reviewer_user_id=%s "
+                "WHERE question_id=%s",
+                (reviewer_id, question_id),
+            )
+        else:
+            await cur.execute(
+                "UPDATE quiz_question_publication "
+                "SET review_status='REJECTED', reviewer_user_id=%s "
+                "WHERE question_id=%s",
+                (reviewer_id, question_id),
+            )
+
+    return {"question_id": question_id, "review_status": target.value}

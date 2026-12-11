@@ -109,3 +109,83 @@ async def approve(task_id: str, payload: tasks.ApproveVideoTask, me: CurrentUser
     return ok(await tasks.approve_task(task_id, me.user_id,
         expected_artifact_sha256=payload.artifact_sha256, expected_generation=data["artifact_generation"],
         expected_review_revision=payload.review_revision))
+
+
+# =====================================================================
+# T09 V2: Dual-verify exercise generation, funnel poll, & review
+# =====================================================================
+
+from typing import Literal
+
+from fastapi import BackgroundTasks
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.domains.video_learning import exercises
+from app.domains.video_learning.bloom_schemas import ReviewStatus
+from app.domains.video_learning.exercise_pipeline import V2Agents, build_default_v2_agents
+
+_RUN_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+
+
+class GenerateV2Request(BaseModel):
+    """Request body for triggering V2 dual-verify exercise generation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    count: int = Field(default=4, ge=1, le=8)
+    seed: int | None = None
+
+
+class ReviewV2Request(BaseModel):
+    """Request body for teacher approval/rejection of a V2 question."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    review_status: Literal["teacher_approved", "teacher_rejected"]
+
+
+def get_v2_agents() -> V2Agents:
+    """FastAPI dependency returning heterogeneous V2 agents (overridable in tests)."""
+    return build_default_v2_agents()
+
+
+@router.post("/videos/{video_id}/exercises/v2/generate", summary="触发 V2 双阶段校验出题（异步后台执行）")
+async def generate_v2_exercises(
+    video_id: int,
+    payload: GenerateV2Request,
+    background_tasks: BackgroundTasks,
+    me: CurrentUser = Depends(get_current_user),
+    agents: V2Agents = Depends(get_v2_agents),
+) -> JSONResponse:
+    run_payload, ctx = await exercises.start_v2_run(
+        video_id,
+        count=payload.count,
+        seed=payload.seed,
+        created_by=me.user_id,
+    )
+    background_tasks.add_task(exercises.execute_v2_run, ctx, agents)
+    return JSONResponse(status_code=202, content=jsonable_encoder(ok(run_payload)))
+
+
+@router.get("/videos/{video_id}/exercises/v2/runs/{run_id}", summary="查询 V2 出题任务状态与质检漏斗")
+async def get_v2_exercise_run(video_id: int, run_id: str) -> dict:
+    if not _RUN_ID_RE.fullmatch(run_id):
+        raise AppException("40440", "未找到该 V2 出题任务", http_status=404)
+    return ok(await exercises.get_v2_run(video_id, run_id))
+
+
+@router.patch("/exercises/{question_id}/review", summary="教师审核发布或驳回 V2 题目")
+async def review_v2_exercise(
+    question_id: int,
+    payload: ReviewV2Request,
+    me: CurrentUser = Depends(get_current_user),
+) -> dict:
+    return ok(
+        await exercises.review_v2_question(
+            question_id,
+            ReviewStatus(payload.review_status),
+            me.user_id,
+        )
+    )

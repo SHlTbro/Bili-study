@@ -378,6 +378,40 @@ body.admin-html-page .gnav-foot a,body.admin-html-page .gnav-foot button{min-hei
   }
   .admin-html-page .btn-primary:hover,.admin-html-page .btn-primary:active{transform:none}
 }
+/* --- T09 V2 双校验漏斗与教师审题面板 --- */
+.v2-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+.v2-controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.v2-select{min-height:44px;border:1px solid var(--bg-input);border-radius:var(--radius-input);background:var(--bg-input);color:var(--text-strong);padding:0 12px;font:inherit;font-weight:600}
+.v2-status{margin-top:12px;padding:10px 14px;border-radius:var(--radius-input);background:var(--primary-soft);color:var(--text-strong);font-size:0.8125rem;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.v2-status.err{background:var(--red-bg);color:var(--red-ink)}
+.v2-status.ok{background:var(--ok-bg);color:var(--ok-ink)}
+.v2-kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.v2-kpi{background:var(--bg-input);border-radius:var(--radius-input);padding:12px 14px;border:1px solid var(--line)}
+.v2-kpi .k-lbl{font-size:11px;color:var(--text-muted);font-weight:600}
+.v2-kpi .k-val{font-size:20px;font-weight:800;color:var(--text-strong);margin-top:4px;font-family:ui-monospace,Consolas,monospace}
+.v2-stages{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.v2-stage-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--warn-bg);color:var(--warn-ink);font-size:12px;font-weight:600}
+.v2-table-wrap{overflow-x:auto}
+.v2-table{width:100%;border-collapse:collapse;font-size:12px}
+.v2-table th,.v2-table td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+.v2-table th{color:var(--text-muted);font-weight:700;white-space:nowrap}
+.v2-qcard{background:var(--card);border:1px solid var(--line);border-radius:var(--radius-card);padding:18px;box-shadow:var(--clay-shadow-light)}
+.v2-qcard + .v2-qcard{margin-top:14px}
+.v2-qhead{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.v2-qmeta{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.v2-stem{font-size:15px;font-weight:700;color:var(--text-strong);margin:8px 0 12px;line-height:1.6}
+.v2-opts{display:flex;flex-direction:column;gap:8px}
+.v2-opt{border:1px solid var(--line);border-radius:var(--radius-input);padding:10px 12px;background:var(--bg-raised)}
+.v2-opt.is-correct{border-color:#16a34a;background:var(--ok-bg)}
+.v2-opt-row{display:flex;align-items:flex-start;gap:8px;font-size:0.8125rem}
+.v2-opt-lbl{font-family:ui-monospace,Consolas,monospace;font-weight:800;min-width:20px}
+.v2-misc{margin-top:6px;padding:6px 10px;border-radius:8px;background:var(--warn-bg);color:var(--warn-ink);font-size:12px;line-height:1.5}
+.v2-evidence{margin-top:12px;padding:12px 14px;border-radius:var(--radius-input);background:#FAFBFF;border:1px solid var(--line);font-size:12px}
+.v2-evidence-ts{font-family:ui-monospace,Consolas,monospace;font-weight:700;color:var(--primary-deep);margin-bottom:4px}
+.v2-qactions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.badge-rev-auto{background:var(--warn-bg);color:var(--warn-ink)}
+.badge-rev-ok{background:var(--ok-bg);color:var(--ok-ink)}
+.badge-rev-no{background:var(--red-bg);color:var(--red-ink)}
 </style>
 </head>
 <body class="admin-html-page">
@@ -444,6 +478,67 @@ body.admin-html-page .gnav-foot a,body.admin-html-page .gnav-foot button{min-hei
     <div class="sk-card">
       <div class="sk-err"><b>题目加载失败</b><p id="qd-err-msg">无法读取题目数据，请检查网络或稍后再试。</p><button class="btn btn-ghost" onclick="window.reloadQuestion&&window.reloadQuestion()">重试</button></div>
     </div>
+  </section>
+
+  <!-- T09 V2 双阶段校验出题与教师审题面板（?video_id= 时激活） -->
+  <section id="v2-panel" hidden>
+    <div class="card">
+      <div class="v2-toolbar">
+        <div>
+          <h2 style="margin:0;font-size:1rem">V2 双阶段校验出题控制台</h2>
+          <div class="hint" id="v2-sub-meta">Blind Solver 随机置换 + 无材料快捷泄密检 + 三维 Critic 硬阈值</div>
+        </div>
+        <div class="v2-controls">
+          <label for="v2-count" style="font-size:12px;font-weight:700;color:var(--text-muted)">目标题量</label>
+          <select id="v2-count" class="v2-select" aria-label="目标题量">
+            <option value="4" selected>4 题（全布鲁姆配比）</option>
+            <option value="6">6 题</option>
+            <option value="8">8 题</option>
+          </select>
+          <button type="button" id="v2-start-btn" class="btn btn-primary">开始 V2 出题</button>
+        </div>
+      </div>
+      <div id="v2-status-bar" class="v2-status" hidden>
+        <span id="v2-status-text">准备就绪</span>
+        <span id="v2-run-badge" style="font-family:ui-monospace,Consolas,monospace;font-size:11px"></span>
+      </div>
+    </div>
+
+    <div class="card" id="v2-funnel-card" hidden>
+      <div class="card-h">
+        <h2>质量拦截漏斗</h2>
+        <span class="hint" id="v2-funnel-hint">pipeline_variant = v2_dual_verify</span>
+      </div>
+      <div class="v2-kpi-grid" id="v2-kpi-grid"></div>
+      <div class="v2-stages" id="v2-stages-wrap"></div>
+    </div>
+
+    <div class="card" id="v2-slots-card" hidden>
+      <div class="card-h">
+        <h2>题槽校验与修复轨迹</h2>
+        <span class="hint">单槽上限：1 初稿 + 2 局部修复 + 1 备窗切换</span>
+      </div>
+      <div class="v2-table-wrap">
+        <table class="v2-table">
+          <thead>
+            <tr>
+              <th>槽位</th>
+              <th>布鲁姆层级</th>
+              <th>尝试</th>
+              <th>动作</th>
+              <th>窗口</th>
+              <th>结论</th>
+              <th>拦截阶段</th>
+              <th>Critic 评分 (F/U/B)</th>
+              <th>原因 / 修复提示</th>
+            </tr>
+          </thead>
+          <tbody id="v2-slots-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="v2-questions-wrap" style="margin-top:14px"></div>
   </section>
 
   <!-- 编辑 / 预览 Tabs -->
@@ -636,6 +731,246 @@ window.bootAdmin=function(){
     return;
   }
   var esc=function(v){ var d=document.createElement("div"); d.textContent=(v==null?"":String(v)); return d.innerHTML; };
+  var notify=function(msg){
+    if(typeof window.toastStub==="function"){ window.toastStub(msg); return; }
+    var el=document.getElementById("v2-toast-msg");
+    if(!el){
+      el=document.createElement("div");
+      el.id="v2-toast-msg";
+      el.className="toast-stub";
+      document.body.appendChild(el);
+    }
+    el.textContent=msg;
+    el.hidden=false;
+    clearTimeout(el._t);
+    el._t=setTimeout(function(){ el.hidden=true; }, 3200);
+  };
+
+  function bootV2(videoId){
+    var h1=document.querySelector(".page-head h1");
+    var sub=document.querySelector(".page-head .sub");
+    if(h1) h1.textContent="V2 双阶段校验出题与教师审题";
+    if(sub) sub.textContent="Blind Solver 随机置换防偏置 · 无材料快捷泄密检 · 三维 Critic 质检漏斗与一键发布";
+    var crCode=document.getElementById("cr-code");
+    if(crCode) crCode.textContent="Video #"+videoId;
+
+    ["view-loading","view-error","tabhead","pane-edit","pane-preview"].forEach(function(id){
+      var el=document.getElementById(id); if(el){ el.hidden=true; el.classList.add("hidden"); }
+    });
+    var roBadges=document.querySelector(".ro-badges"); if(roBadges){ roBadges.hidden=true; roBadges.classList.add("hidden"); }
+    var obs=document.querySelector(".observe"); if(obs){ obs.hidden=true; obs.classList.add("hidden"); }
+
+    var panel=document.getElementById("v2-panel");
+    if(panel) panel.hidden=false;
+
+    var statusBar=document.getElementById("v2-status-bar");
+    var statusText=document.getElementById("v2-status-text");
+    var runBadge=document.getElementById("v2-run-badge");
+    var startBtn=document.getElementById("v2-start-btn");
+    var countSel=document.getElementById("v2-count");
+    var funnelCard=document.getElementById("v2-funnel-card");
+    var kpiGrid=document.getElementById("v2-kpi-grid");
+    var stagesWrap=document.getElementById("v2-stages-wrap");
+    var slotsCard=document.getElementById("v2-slots-card");
+    var slotsBody=document.getElementById("v2-slots-tbody");
+    var qWrap=document.getElementById("v2-questions-wrap");
+    var pollTimer=null;
+
+    function fmtMs(ms){
+      var sec=Math.max(0, Math.round(Number(ms||0)/1000));
+      var mm=String(Math.floor(sec/60)).padStart(2,"0");
+      var ss=String(sec%60).padStart(2,"0");
+      return mm+":"+ss;
+    }
+    function setStatus(kind, msg, runId){
+      statusBar.hidden=false;
+      statusBar.className="v2-status"+(kind?" "+kind:"");
+      statusText.textContent=msg;
+      runBadge.textContent=runId?("run_id="+runId):"";
+    }
+    function reviewBadgeMeta(st){
+      if(st==="teacher_approved") return {cls:"badge-rev-ok", label:"teacher_approved · 已审核发布"};
+      if(st==="teacher_rejected") return {cls:"badge-rev-no", label:"teacher_rejected · 已驳回"};
+      return {cls:"badge-rev-auto", label:"auto_verified · 待教师审核"};
+    }
+    function renderFunnel(funnel){
+      if(!funnel){ funnelCard.hidden=true; return; }
+      funnelCard.hidden=false;
+      var kpis=[
+        ["规划题槽", funnel.planned_slots],
+        ["一次通过", funnel.first_pass_accepted],
+        ["局部修复次数", funnel.repairs],
+        ["备窗切换次数", funnel.window_switches],
+        ["最终通过", funnel.accepted_slots],
+        ["最终淘汰", funnel.eliminated_slots],
+        ["总尝试次数", funnel.attempts_total]
+      ];
+      kpiGrid.innerHTML=kpis.map(function(item){
+        return '<div class="v2-kpi"><div class="k-lbl">'+esc(item[0])+'</div><div class="k-val">'+esc(item[1])+'</div></div>';
+      }).join("");
+      var rej=funnel.rejections_by_stage||{};
+      var keys=Object.keys(rej);
+      stagesWrap.innerHTML=keys.length
+        ? keys.map(function(k){ return '<span class="v2-stage-pill">拦截 '+esc(k)+'：'+esc(rej[k])+' 次</span>'; }).join("")
+        : '<span class="badge badge-obj">0 次阶段拦截（全部一次通过）</span>';
+    }
+    function renderSlots(slots){
+      if(!slots||!slots.length){ slotsCard.hidden=true; return; }
+      slotsCard.hidden=false;
+      var rowsHtml=[];
+      slots.forEach(function(slot){
+        (slot.attempts||[]).forEach(function(att){
+          var cs=att.critic_scores;
+          var csTxt=cs?(cs.faithfulness+"/"+cs.uniqueness+"/"+cs.bloom_alignment+" ("+cs.predicted_bloom+")"):"—";
+          rowsHtml.push(
+            "<tr>"+
+              "<td>#"+esc(slot.slot_index)+"</td>"+
+              "<td><span class=\"badge badge-subj\">"+esc(slot.bloom_level)+"</span></td>"+
+              "<td>"+esc(att.attempt_no)+"</td>"+
+              "<td>"+esc(att.action)+"</td>"+
+              "<td>win="+esc(att.source_window_id)+"</td>"+
+              "<td><b>"+esc(att.decision)+"</b></td>"+
+              "<td>"+esc(att.reject_stage||"—")+"</td>"+
+              "<td>"+esc(csTxt)+"</td>"+
+              "<td style=\"max-width:280px;word-break:break-word\">"+esc(att.reject_reason||"—")+"</td>"+
+            "</tr>"
+          );
+        });
+      });
+      slotsBody.innerHTML=rowsHtml.join("");
+    }
+    function renderQuestions(questions){
+      if(!questions||!questions.length){
+        qWrap.innerHTML='<div class="card"><div class="hint">本轮暂无通过双校验的题目（详见上方漏斗与轨迹日志）。</div></div>';
+        return;
+      }
+      qWrap.innerHTML=questions.map(function(q){
+        var rb=reviewBadgeMeta(q.review_status);
+        var cs=q.critic_scores||{};
+        var locked=(q.review_status!=="auto_verified");
+        var optsHtml=(q.options||[]).map(function(o){
+          var isCorr=(o.label===q.answer);
+          var miscHtml=isCorr ? "" : (
+            '<div class="v2-misc"><b>误解类型：</b>'+esc(o.misconception_type||"—")+
+            ' · <b>标签：</b>'+esc(o.misconception_label||"—")+
+            '<br><b>纠偏提示：</b>'+esc(o.remediation_hint||"—")+"</div>"
+          );
+          return '<div class="v2-opt'+(isCorr?" is-correct":"")+'">'+
+            '<div class="v2-opt-row"><span class="v2-opt-lbl">'+esc(o.label)+'.</span>'+
+            '<div>'+esc(o.content)+(isCorr?' <span class="badge badge-obj" style="margin-left:6px">正确答案</span>':"")+'</div></div>'+
+            miscHtml+"</div>";
+        }).join("");
+
+        return '<div class="v2-qcard" data-v2-qid="'+esc(q.question_id)+'">'+
+          '<div class="v2-qhead">'+
+            '<div class="v2-qmeta">'+
+              '<span class="badge badge-subj">Bloom: '+esc(q.bloom_level)+'</span>'+
+              '<span class="ro-pill">题目 <b>#'+esc(q.question_id)+'</b></span>'+
+              '<span class="ro-pill">Critic <b>'+esc(cs.faithfulness||"-")+'/'+esc(cs.uniqueness||"-")+'/'+esc(cs.bloom_alignment||"-")+'</b></span>'+
+            '</div>'+
+            '<span class="badge '+rb.cls+'" data-v2-revbadge="'+esc(q.question_id)+'">'+esc(rb.label)+'</span>'+
+          '</div>'+
+          '<div class="v2-stem">'+esc(q.stem)+'</div>'+
+          '<div class="v2-opts">'+optsHtml+'</div>'+
+          '<div class="v2-evidence">'+
+            '<div class="v2-evidence-ts">证据锚点 SourceWindow #'+esc(q.source_window_id)+' · '+esc(fmtMs(q.start_ms))+'–'+esc(fmtMs(q.end_ms))+'</div>'+
+            '<div>'+esc(q.evidence_quote)+'</div>'+
+          '</div>'+
+          '<div class="v2-qactions">'+
+            '<a class="btn btn-ghost" href="admin-question-detail.html?id='+encodeURIComponent(q.question_id)+'">打开单题编辑</a>'+
+            '<button type="button" class="btn btn-danger" data-v2-action="teacher_rejected" data-qid="'+esc(q.question_id)+'"'+(locked?" disabled":"")+'>驳回</button>'+
+            '<button type="button" class="btn btn-primary" data-v2-action="teacher_approved" data-qid="'+esc(q.question_id)+'"'+(locked?" disabled":"")+'>一键审核发布</button>'+
+          '</div>'+
+        "</div>";
+      }).join("");
+
+      qWrap.querySelectorAll("button[data-v2-action]").forEach(function(btn){
+        btn.addEventListener("click", function(){
+          var qid=btn.getAttribute("data-qid");
+          var target=btn.getAttribute("data-v2-action");
+          var card=btn.closest(".v2-qcard");
+          var btns=card?card.querySelectorAll("button[data-v2-action]"):[];
+          btns.forEach(function(b){ b.disabled=true; });
+          EAPI.patch("/api/admin/video-knowledge/exercises/"+encodeURIComponent(qid)+"/review", { review_status: target })
+            .then(function(res){
+              var nextStatus=(res&&res.review_status)||target;
+              var badge=document.querySelector('[data-v2-revbadge="'+qid+'"]');
+              var meta=reviewBadgeMeta(nextStatus);
+              if(badge){ badge.className="badge "+meta.cls; badge.textContent=meta.label; }
+              notify("题目 #"+qid+" 审核状态已更新为 "+nextStatus);
+            })
+            .catch(function(err){
+              btns.forEach(function(b){ b.disabled=false; });
+              notify("审核失败："+((err&&err.message)||"未知错误"));
+            });
+        });
+      });
+    }
+
+    function stopPoll(){ if(pollTimer){ clearTimeout(pollTimer); pollTimer=null; } }
+    function pollRun(runId){
+      stopPoll();
+      EAPI.get("/api/admin/video-knowledge/videos/"+encodeURIComponent(videoId)+"/exercises/v2/runs/"+encodeURIComponent(runId))
+        .then(function(data){
+          if(!data) return;
+          if(data.status==="running"){
+            setStatus("", "V2 双阶段校验正在后台运行中（盲解置换 + 快捷检 + Critic）…", runId);
+            pollTimer=setTimeout(function(){ pollRun(runId); }, 2500);
+            return;
+          }
+          startBtn.disabled=false;
+          if(data.status==="failed"){
+            setStatus("err", "运行失败："+(data.error||"未知错误"), runId);
+            return;
+          }
+          var fn=data.funnel||{};
+          setStatus("ok", "运行完成：通过 "+(fn.accepted_slots||0)+" / "+(fn.planned_slots||0)+" 题，淘汰 "+(fn.eliminated_slots||0)+" 题", runId);
+          renderFunnel(fn);
+          renderSlots(data.slots||[]);
+          renderQuestions(data.questions||[]);
+        })
+        .catch(function(err){
+          startBtn.disabled=false;
+          setStatus("err", "查询任务失败："+((err&&err.message)||"未知错误"), runId);
+        });
+    }
+
+    startBtn.addEventListener("click", function(){
+      stopPoll();
+      startBtn.disabled=true;
+      funnelCard.hidden=true;
+      slotsCard.hidden=true;
+      qWrap.innerHTML="";
+      var count=Number((countSel&&countSel.value)||4);
+      setStatus("", "正在校验 READY 视频并规划 "+count+" 道布鲁姆题槽…", "");
+      EAPI.post("/api/admin/video-knowledge/videos/"+encodeURIComponent(videoId)+"/exercises/v2/generate", { count: count })
+        .then(function(data){
+          if(!data||!data.run_id) throw new Error("响应缺少 run_id");
+          try{
+            history.replaceState(null, "", "admin-question-detail.html?video_id="+encodeURIComponent(videoId)+"&run_id="+encodeURIComponent(data.run_id));
+          }catch(e){}
+          setStatus("", "已受理 202，正在并发执行 "+(data.planned_slots||[]).length+" 个题槽校验…", data.run_id);
+          pollRun(data.run_id);
+        })
+        .catch(function(err){
+          startBtn.disabled=false;
+          setStatus("err", "启动 V2 出题失败："+((err&&err.message)||"未知错误"), "");
+        });
+    });
+
+    var initRunId=EAPI.pageId("run_id");
+    if(initRunId){
+      startBtn.disabled=true;
+      setStatus("", "正在读取已有 V2 出题任务状态…", initRunId);
+      pollRun(initRunId);
+    }
+  }
+
+  var v2VideoId=EAPI.pageId("video_id");
+  if(v2VideoId){
+    bootV2(v2VideoId);
+    return;
+  }
   var state={ qid:"", types:{}, typeOrder:[], q:null, bankLabel:"", optData:{}, curType:null, tfBusy:false };
   var OPT_LABELS=["A","B","C","D","E","F","G","H"];
 
@@ -728,9 +1063,9 @@ window.bootAdmin=function(){
 
   /* ---- Markdown 预览（与用户端 QuizPanel 一致的轻量渲染；LaTeX 以公式占位呈现） ---- */
   function md2html(src){
-    var s=String(src||"");
+    var s=String(src||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
     s=s.replace(/\$\$?([^$\n]+?)\$\$?/g,'<span class="math-stub"> Σ $1 </span>');
-    s=s.replace(/```(\w+)?\n([\s\S]*?)```/g, function(_,lang,c){ return "<pre>"+c.replace(/</g,"&lt;")+"</pre>"; });
+    s=s.replace(/```(\w+)?\n([\s\S]*?)```/g, function(_,lang,c){ return "<pre>"+c+"</pre>"; });
     s=s.replace(/`([^`\n]+)`/g,function(_,c){ return "<code>"+c+"</code>"; });
     s=s.replace(/^&gt;\s?(.+)$/gm,"<blockquote>$1</blockquote>");
     s=s.replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>").replace(/\*([^*]+)\*/g,"<em>$1</em>");
