@@ -486,6 +486,47 @@ async def _solver_check(
 
     try:
         ans = await solver.solve(req)
+        if not isinstance(ans, SolverAnswer):
+            ans = SolverAnswer.model_validate(ans)
+        if ans.predicted_label not in ("A", "B", "C", "D"):
+            raise ValueError(f"Invalid Solver predicted_label: {ans.predicted_label!r}")
+        disp_idx = "ABCD".index(ans.predicted_label)
+        predicted_original = order[disp_idx]
+        correct = predicted_original == question.answer
+        conf = float(ans.confidence)
+        if not (0.0 <= conf <= 1.0):
+            raise ValueError(f"Invalid Solver confidence: {conf!r}")
+        reasons: list[str] = []
+
+        if stage == SolverStage.PERMUTED:
+            passed = correct and conf >= SOLVER_CONFIDENCE_MIN
+            if not correct:
+                chosen_preview = opt_by_label[predicted_original][:40]
+                reasons.append(
+                    f"blind_solver_wrong: 选了原选项{predicted_original}「{chosen_preview}」"
+                    f"(显示位{ans.predicted_label}) 置信度{conf:.2f}"
+                )
+            elif conf < SOLVER_CONFIDENCE_MIN:
+                reasons.append(
+                    f"blind_solver_low_confidence: {conf:.2f} < {SOLVER_CONFIDENCE_MIN:.2f}"
+                )
+        else:
+            passed = not (correct and conf >= SOLVER_CONFIDENCE_MIN)
+            if not passed:
+                reasons.append(
+                    f"shortcut_leak: 无材料仅凭题干选项以置信度{conf:.2f}猜中标答{question.answer}；"
+                    f"线索：{ans.cue or '未说明'}"
+                )
+
+        return SolverVerdict(
+            stage=stage,
+            passed=passed,
+            display_order=order,
+            predicted_display=ans.predicted_label,
+            predicted_original=predicted_original,
+            confidence=conf,
+            failure_reasons=reasons,
+        )
     except Exception as exc:
         msg = f"error:{type(exc).__name__}: {exc}"[:300]
         return SolverVerdict(
@@ -497,42 +538,6 @@ async def _solver_check(
             confidence=0.0,
             failure_reasons=[msg],
         )
-
-    disp_idx = "ABCD".index(ans.predicted_label)
-    predicted_original = order[disp_idx]
-    correct = predicted_original == question.answer
-    conf = float(ans.confidence)
-    reasons: list[str] = []
-
-    if stage == SolverStage.PERMUTED:
-        passed = correct and conf >= SOLVER_CONFIDENCE_MIN
-        if not correct:
-            chosen_preview = opt_by_label[predicted_original][:40]
-            reasons.append(
-                f"blind_solver_wrong: 选了原选项{predicted_original}「{chosen_preview}」"
-                f"(显示位{ans.predicted_label}) 置信度{conf:.2f}"
-            )
-        elif conf < SOLVER_CONFIDENCE_MIN:
-            reasons.append(
-                f"blind_solver_low_confidence: {conf:.2f} < {SOLVER_CONFIDENCE_MIN:.2f}"
-            )
-    else:
-        passed = not (correct and conf >= SOLVER_CONFIDENCE_MIN)
-        if not passed:
-            reasons.append(
-                f"shortcut_leak: 无材料仅凭题干选项以置信度{conf:.2f}猜中标答{question.answer}；"
-                f"线索：{ans.cue or '未说明'}"
-            )
-
-    return SolverVerdict(
-        stage=stage,
-        passed=passed,
-        display_order=order,
-        predicted_display=ans.predicted_label,
-        predicted_original=predicted_original,
-        confidence=conf,
-        failure_reasons=reasons,
-    )
 
 
 async def verify_question_slot(
@@ -643,81 +648,25 @@ async def verify_question_slot(
                 failure_reasons = [f"error:{type(exc).__name__}: {exc}"[:300]]
 
         candidate_dict = question.model_dump(mode="json") if question is not None else None
-
-        # Accepted!
-        if reject_stage is None and question is not None:
-            attempts.append(
-                SlotAttempt(
-                    attempt_no=attempt_no,
-                    action=action,
-                    source_window_id=window.id,
-                    decision=AttemptDecision.ACCEPTED,
-                    reject_stage=None,
-                    failure_reasons=[],
-                    solver_verdicts=solver_verdicts,
-                    critic=critic_verdict,
-                    candidate=candidate_dict,
-                )
-            )
-            return SlotOutcome(
-                slot_index=slot.slot_index,
-                bloom_level=slot.bloom_level,
-                status="accepted",
-                question=question,
-                attempts=attempts,
-            )
-
-        # Failed: route to local repair, alternate window switch, or final elimination
-        if repairs < MAX_REPAIRS:
+        accepted = reject_stage is None and question is not None
+        alt_window = (
+            _alternate_window(windows, window)
+            if (not accepted and repairs >= MAX_REPAIRS and not switched)
+            else None
+        )
+        if accepted:
+            decision = AttemptDecision.ACCEPTED
+        elif repairs < MAX_REPAIRS or alt_window is not None:
             decision = AttemptDecision.REPAIRED
-            attempts.append(
-                SlotAttempt(
-                    attempt_no=attempt_no,
-                    action=action,
-                    source_window_id=window.id,
-                    decision=decision,
-                    reject_stage=reject_stage,
-                    failure_reasons=failure_reasons,
-                    solver_verdicts=solver_verdicts,
-                    critic=critic_verdict,
-                    candidate=candidate_dict,
-                )
-            )
-            repairs += 1
-            action = AttemptAction.REPAIR
-            feedback = tuple(failure_reasons)
-            previous = question
-            continue
-
-        if not switched:
-            alt_window = _alternate_window(windows, window)
-            if alt_window is not None:
-                attempts.append(
-                    SlotAttempt(
-                        attempt_no=attempt_no,
-                        action=action,
-                        source_window_id=window.id,
-                        decision=AttemptDecision.REPAIRED,
-                        reject_stage=reject_stage,
-                        failure_reasons=failure_reasons,
-                        solver_verdicts=solver_verdicts,
-                        critic=critic_verdict,
-                        candidate=candidate_dict,
-                    )
-                )
-                switched = True
-                window = alt_window
-                action = AttemptAction.WINDOW_SWITCH
-                feedback = ()
-                previous = None
-                continue
+        else:
+            decision = AttemptDecision.REJECTED
 
         attempts.append(
             SlotAttempt(
                 attempt_no=attempt_no,
                 action=action,
                 source_window_id=window.id,
-                decision=AttemptDecision.REJECTED,
+                decision=decision,
                 reject_stage=reject_stage,
                 failure_reasons=failure_reasons,
                 solver_verdicts=solver_verdicts,
@@ -725,6 +674,28 @@ async def verify_question_slot(
                 candidate=candidate_dict,
             )
         )
+
+        if accepted:
+            return SlotOutcome(
+                slot_index=slot.slot_index,
+                bloom_level=slot.bloom_level,
+                status="accepted",
+                question=question,
+                attempts=attempts,
+            )
+        if repairs < MAX_REPAIRS:
+            repairs += 1
+            action = AttemptAction.REPAIR
+            feedback = tuple(failure_reasons)
+            previous = question
+            continue
+        if alt_window is not None:
+            switched = True
+            window = alt_window
+            action = AttemptAction.WINDOW_SWITCH
+            feedback = ()
+            previous = None
+            continue
         return SlotOutcome(
             slot_index=slot.slot_index,
             bloom_level=slot.bloom_level,

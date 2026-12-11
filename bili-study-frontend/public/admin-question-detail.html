@@ -1063,9 +1063,9 @@ window.bootAdmin=function(){
 
   /* ---- Markdown 预览（与用户端 QuizPanel 一致的轻量渲染；LaTeX 以公式占位呈现） ---- */
   function md2html(src){
-    var s=String(src||"");
+    var s=String(src||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
     s=s.replace(/\$\$?([^$\n]+?)\$\$?/g,'<span class="math-stub"> Σ $1 </span>');
-    s=s.replace(/```(\w+)?\n([\s\S]*?)```/g, function(_,lang,c){ return "<pre>"+c.replace(/</g,"&lt;")+"</pre>"; });
+    s=s.replace(/```(\w+)?\n([\s\S]*?)```/g, function(_,lang,c){ return "<pre>"+c+"</pre>"; });
     s=s.replace(/`([^`\n]+)`/g,function(_,c){ return "<code>"+c+"</code>"; });
     s=s.replace(/^&gt;\s?(.+)$/gm,"<blockquote>$1</blockquote>");
     s=s.replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>").replace(/\*([^*]+)\*/g,"<em>$1</em>");

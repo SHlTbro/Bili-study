@@ -371,6 +371,21 @@ async def execute_v2_run(ctx: V2RunContext, agents: V2Agents) -> None:
             _V2_RUNS[ctx.run_id]["error"] = f"{type(exc).__name__}: {exc}"[:300]
 
 
+def _serialize_critic_scores(critic: Any) -> str | None:
+    if critic is None:
+        return None
+    return json.dumps(
+        {
+            "faithfulness": critic.faithfulness,
+            "uniqueness": critic.uniqueness,
+            "bloom_alignment": critic.bloom_alignment,
+            "predicted_bloom": critic.predicted_bloom.value,
+            "model_claimed_pass": critic.model_claimed_pass,
+        },
+        ensure_ascii=False,
+    )
+
+
 async def persist_v2_run(
     *,
     run_id: str,
@@ -389,20 +404,7 @@ async def persist_v2_run(
     async with transaction() as (_, cur):
         for outcome in outcomes:
             for attempt in outcome.attempts:
-                critic_json = (
-                    json.dumps(
-                        {
-                            "faithfulness": attempt.critic.faithfulness,
-                            "uniqueness": attempt.critic.uniqueness,
-                            "bloom_alignment": attempt.critic.bloom_alignment,
-                            "predicted_bloom": attempt.critic.predicted_bloom.value,
-                            "model_claimed_pass": attempt.critic.model_claimed_pass,
-                        },
-                        ensure_ascii=False,
-                    )
-                    if attempt.critic is not None
-                    else None
-                )
+                critic_json = _serialize_critic_scores(attempt.critic)
                 payload_json = json.dumps(
                     {
                         "slot_index": outcome.slot_index,
@@ -578,20 +580,7 @@ async def persist_v2_run(
                     if o.label != q.answer
                 }
                 final_critic = outcome.attempts[-1].critic
-                final_critic_json = (
-                    json.dumps(
-                        {
-                            "faithfulness": final_critic.faithfulness,
-                            "uniqueness": final_critic.uniqueness,
-                            "bloom_alignment": final_critic.bloom_alignment,
-                            "predicted_bloom": final_critic.predicted_bloom.value,
-                            "model_claimed_pass": final_critic.model_claimed_pass,
-                        },
-                        ensure_ascii=False,
-                    )
-                    if final_critic is not None
-                    else None
-                )
+                final_critic_json = _serialize_critic_scores(final_critic)
                 await cur.execute(
                     "INSERT INTO question_bloom_meta "
                     "(question_id,video_id,artifact_sha256,bloom_level,source_window_id,node_id,start_ms,end_ms,"

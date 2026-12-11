@@ -615,3 +615,67 @@ class TestBoundedVerificationLoopSlice4:
         assert len(outcome.attempts) == 4
         assert all(a.reject_stage == "generation" for a in outcome.attempts)
         assert outcome.attempts[-1].decision == AttemptDecision.REJECTED
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad_label", ["a", "E"])
+    async def test_invalid_solver_predicted_label_is_contained_as_bounded_failure(
+        self,
+        bad_label: str,
+    ) -> None:
+        artifact = _make_artifact(single_window=True)
+        windows = extract_source_windows(artifact)
+        slot = BloomSlot(slot_index=0, bloom_level=BloomLevel.REMEMBER, suggested_window_id=0)
+        correct_text = "利用链式法则将输出层误差逐层回传"
+
+        class _MalformedSolver:
+            async def solve(self, req: SolverRequest) -> SolverAnswer:
+                return SolverAnswer.model_construct(
+                    predicted_label=bad_label,
+                    confidence=0.9,
+                    cue="malformed label",
+                )
+
+        generator = _FixedGenerator(bloom_level=BloomLevel.REMEMBER, answer="B", correct_text=correct_text)
+        outcome = await verify_question_slot(
+            slot,
+            windows=windows,
+            artifact=artifact,
+            generator=generator,
+            solver=_MalformedSolver(),
+            critic=_AlwaysPassCritic(BloomLevel.REMEMBER),
+            rng=random.Random(5),
+        )
+        assert outcome.status == "eliminated"
+        assert len(outcome.attempts) == 3
+        assert all(a.reject_stage == SolverStage.PERMUTED.value for a in outcome.attempts)
+        assert outcome.attempts[-1].decision == AttemptDecision.REJECTED
+
+    @pytest.mark.asyncio
+    async def test_critic_exception_is_contained_within_bounded_budget(self) -> None:
+        artifact = _make_artifact(single_window=True)
+        windows = extract_source_windows(artifact)
+        slot = BloomSlot(slot_index=0, bloom_level=BloomLevel.REMEMBER, suggested_window_id=0)
+        correct_text = "利用链式法则将输出层误差逐层回传"
+
+        class _ExplodingCritic:
+            async def critique(
+                self,
+                question: GroundedBloomQuestion,
+                window: SourceWindow,
+            ) -> CriticVerdict:
+                raise RuntimeError("critic upstream timeout")
+
+        generator = _FixedGenerator(bloom_level=BloomLevel.REMEMBER, answer="B", correct_text=correct_text)
+        outcome = await verify_question_slot(
+            slot,
+            windows=windows,
+            artifact=artifact,
+            generator=generator,
+            solver=_SmartSolver(correct_text, confidence=0.9),
+            critic=_ExplodingCritic(),
+            rng=random.Random(6),
+        )
+        assert outcome.status == "eliminated"
+        assert len(outcome.attempts) == 3
+        assert all(a.reject_stage == "critic" for a in outcome.attempts)
+        assert any("error:RuntimeError" in r for r in outcome.attempts[0].failure_reasons)

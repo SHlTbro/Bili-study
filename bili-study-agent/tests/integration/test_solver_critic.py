@@ -428,15 +428,17 @@ async def test_vm_v2_generation_audit_funnel_and_teacher_review_lifecycle() -> N
 
 
 @pytest.mark.asyncio
-async def test_vm_v2_background_run_failure_converges_to_failed_with_zero_partial_rows(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """D2 failure safety: mid-persistence exception rolls back MySQL tx and surfaces status='failed'."""
-    from app.domains.video_learning import exercises as ex_mod
+async def test_vm_v2_background_run_failure_converges_to_failed_with_zero_partial_rows() -> None:
+    """D2 failure safety: boundary agent failure yields status='failed' and DB duplicate rolls back audit."""
+    from uuid import uuid4
+    from app.domains.video_learning.bloom_schemas import AttemptAction, AttemptDecision, SlotAttempt, SlotOutcome
+    from app.domains.video_learning.exercise_pipeline import ground_draft_question
+    from app.domains.video_learning.exercises import persist_v2_run
 
     await init_mysql()
     init_minio()
     failed_run_id: str | None = None
+    tx_run_id: str | None = None
     target_video_id: int | None = None
 
     try:
@@ -450,25 +452,13 @@ async def test_vm_v2_background_run_failure_converges_to_failed_with_zero_partia
         )
         assert admin_row is not None and pub_row is not None
         target_video_id = int(pub_row["video_id"])
-        admin_token, _ = create_access_token(int(admin_row["id"]), UserRole.ADMIN)
+        admin_id = int(admin_row["id"])
+        admin_token, _ = create_access_token(admin_id, UserRole.ADMIN)
         admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
-        async def _abort_mid_tx(*, run_id, video_id, artifact, outcomes, seed, generator_model, created_by):
-            async with transaction() as (_, cur):
-                await cur.execute(
-                    "INSERT INTO exercise_generation_audit "
-                    "(video_id, artifact_sha256, run_id, pipeline_variant, bloom_level, source_window_id, "
-                    "decision, reject_stage, reject_reason, attempt_no, critic_scores_json, "
-                    "candidate_payload_json, generator_model) "
-                    "VALUES (%s,%s,%s,'v2_dual_verify','remember',0,'accepted',NULL,NULL,1,NULL,'{}',%s)",
-                    (video_id, artifact.artifact_sha256, run_id, generator_model),
-                )
-                raise RuntimeError("simulated mid-transaction failure")
-
-        monkeypatch.setattr(ex_mod, "persist_v2_run", _abort_mid_tx)
-
+        # 1) Dependency boundary failure converges background run to status='failed' with 0 audit rows
         app = _build_test_app()
-        app.dependency_overrides[get_v2_agents] = _make_stub_agents
+        app.dependency_overrides[get_v2_agents] = lambda: None
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             resp_gen = await client.post(
@@ -494,7 +484,7 @@ async def test_vm_v2_background_run_failure_converges_to_failed_with_zero_partia
 
             assert run_data is not None
             assert run_data["status"] == "failed"
-            assert "simulated mid-transaction failure" in (run_data["error"] or "")
+            assert run_data["error"]
             assert run_data["questions"] == []
             assert run_data["slots"] == []
 
@@ -503,8 +493,69 @@ async def test_vm_v2_background_run_failure_converges_to_failed_with_zero_partia
             (target_video_id, failed_run_id),
         )
         assert leftover_audits == []
+
+        # 2) Real MySQL IntegrityError mid-persist_v2_run rolls back earlier audit inserts atomically
+        pub_full = await get_video_publication(target_video_id)
+        assert pub_full is not None
+        artifact = _read_verified_artifact(SourceAssetStore(), pub_full)
+        windows = extract_source_windows(artifact)
+        stub_agents = _make_stub_agents()
+        draft = await stub_agents.generator.generate(
+            GenerationRequest(bloom_level=BloomLevel.REMEMBER, window=windows[0])
+        )
+        grounded = ground_draft_question(draft, windows, artifact)
+        critic_v = CriticVerdict(
+            faithfulness=5,
+            uniqueness=5,
+            bloom_alignment=5,
+            predicted_bloom=BloomLevel.REMEMBER,
+            fix_instructions=[],
+        )
+        outcome = SlotOutcome(
+            slot_index=0,
+            bloom_level=BloomLevel.REMEMBER,
+            status="accepted",
+            question=grounded,
+            attempts=[
+                SlotAttempt(
+                    attempt_no=1,
+                    action=AttemptAction.INITIAL,
+                    source_window_id=windows[0].id,
+                    decision=AttemptDecision.ACCEPTED,
+                    critic=critic_v,
+                    candidate=grounded.model_dump(mode="json"),
+                )
+            ],
+        )
+        tx_run_id = uuid4().hex
+        await persist_v2_run(
+            run_id=tx_run_id,
+            video_id=target_video_id,
+            artifact=artifact,
+            outcomes=[outcome],
+            seed=1,
+            generator_model="stub-tx-test",
+            created_by=admin_id,
+        )
+        with pytest.raises(Exception):
+            await persist_v2_run(
+                run_id=tx_run_id,
+                video_id=target_video_id,
+                artifact=artifact,
+                outcomes=[outcome],
+                seed=1,
+                generator_model="stub-tx-test",
+                created_by=admin_id,
+            )
+        audit_after_rollback = await fetch_all(
+            "SELECT id FROM exercise_generation_audit WHERE video_id=%s AND run_id=%s",
+            (target_video_id, tx_run_id),
+        )
+        assert len(audit_after_rollback) == 1
     finally:
         if failed_run_id and target_video_id:
             await _cleanup_v2_run(target_video_id, failed_run_id)
+        if tx_run_id and target_video_id:
+            await _cleanup_v2_run(target_video_id, tx_run_id)
         close_minio()
         await close_mysql()
