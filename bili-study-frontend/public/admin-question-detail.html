@@ -755,10 +755,10 @@ window.bootAdmin=function(){
     if(crCode) crCode.textContent="Video #"+videoId;
 
     ["view-loading","view-error","tabhead","pane-edit","pane-preview"].forEach(function(id){
-      var el=document.getElementById(id); if(el) el.hidden=true;
+      var el=document.getElementById(id); if(el){ el.hidden=true; el.classList.add("hidden"); }
     });
-    var roBadges=document.querySelector(".ro-badges"); if(roBadges) roBadges.hidden=true;
-    var obs=document.querySelector(".observe"); if(obs) obs.hidden=true;
+    var roBadges=document.querySelector(".ro-badges"); if(roBadges){ roBadges.hidden=true; roBadges.classList.add("hidden"); }
+    var obs=document.querySelector(".observe"); if(obs){ obs.hidden=true; obs.classList.add("hidden"); }
 
     var panel=document.getElementById("v2-panel");
     if(panel) panel.hidden=false;
