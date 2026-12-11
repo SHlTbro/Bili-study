@@ -27,6 +27,7 @@
   - `quiz_attempt_diagnosis` (`id`, `user_id` FK, `question_id` FK, `video_id` FK, `selected_option`, `is_correct`, `misconception_type`, `misconception_label`, `remediation_hint`, `jump_start_ms`, `jump_end_ms`)
   - `variant_question_pool` (`id`, `base_question_id` FK, `video_id` FK, `target_misconception_type`, `bloom_level`, `source_window_id`, `start_ms`, `end_ms`, `stem`, `options_json`, `answer_option`, `analysis_text`, `status`)
   - `exercise_generation_audit` (`id`, `video_id` FK, `artifact_sha256`, `run_id`, `bloom_level`, `source_window_id`, `decision`, `reject_stage`, `reject_reason`, `attempt_no`, `critic_scores_json`, `candidate_payload_json`, `generator_model`)
+- **EduHarness Audit Table (`ai_engine_audit_log`, T06)**: Incremental MySQL table created idempotently by `app/ai_engine/audit_writer.py:ensure_audit_schema()`; stores async batched `AuditRecord` rows (`audit_id`, `user_id`, `role_bucket`, `series_id`, `session_id`, `video_id`, `artifact_sha256`, `tutor_mode`, `route_tier`, `cache_layer`, `retrieved_count`, `citation_count`, `llm_tokens`, `latency_ms`, `degraded_reason`, `error_code`, `created_at`) without modifying legacy 40 tables.
 - **Health Readiness (`GET /health/ready`)**: Verifies the 5 active VM stores (MySQL, Milvus, MinIO, Neo4j, Redis).
 
 ## 4. Branch & Write-Lock Contract
