@@ -5,6 +5,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 import json
+import random
 from typing import Any, Protocol, runtime_checkable
 
 from pydantic import ValidationError
@@ -14,12 +15,25 @@ from pydantic_ai import Agent, ModelRetry
 from app.core.providers import ModelTier, build_pydantic_ai_model
 from .artifacts import VideoArtifact
 from .bloom_schemas import (
+    AttemptAction,
+    AttemptDecision,
     BloomGenerationResult,
     BloomLevel,
+    CriticVerdict,
+    DisplayedOption,
     DraftBloomBatch,
     DraftBloomQuestion,
     GroundedBloomQuestion,
     MAX_BATCH_QUESTIONS,
+    MAX_REPAIRS,
+    MAX_WINDOW_SWITCHES,
+    SOLVER_CONFIDENCE_MIN,
+    SlotAttempt,
+    SlotOutcome,
+    SolverAnswer,
+    SolverRequest,
+    SolverStage,
+    SolverVerdict,
     SourceWindow,
     VerificationOutcome,
 )
@@ -385,4 +399,493 @@ async def generate_bloom_drafts(
         ],
         window_count=len(windows),
         model_name=_resolve_model_name(resolved_model),
+    )
+
+
+# =====================================================================
+# T09: Two-stage Blind Solver, three-dimensional Critic, and state machine
+# =====================================================================
+
+_SHORTCUT_CHECK_LEVELS = frozenset({BloomLevel.APPLY, BloomLevel.ANALYZE})
+
+
+@dataclass(frozen=True)
+class GenerationRequest:
+    """Bounded generation or targeted repair request for a single Bloom slot."""
+
+    bloom_level: BloomLevel
+    window: SourceWindow
+    feedback: tuple[str, ...] = ()
+    previous: GroundedBloomQuestion | None = None
+
+
+@runtime_checkable
+class SlotGenerator(Protocol):
+    """LLM boundary for generating or locally repairing a single DraftBloomQuestion."""
+
+    async def generate(self, req: GenerationRequest) -> DraftBloomQuestion: ...
+
+
+@runtime_checkable
+class BlindSolver(Protocol):
+    """LLM boundary for answering permuted options with or without source material."""
+
+    async def solve(self, req: SolverRequest) -> SolverAnswer: ...
+
+
+@runtime_checkable
+class QuestionCritic(Protocol):
+    """LLM boundary for scoring faithfulness, uniqueness, and Bloom alignment."""
+
+    async def critique(
+        self,
+        question: GroundedBloomQuestion,
+        window: SourceWindow,
+    ) -> CriticVerdict: ...
+
+
+@dataclass
+class V2Agents:
+    """Bundled heterogeneous T09 agents injected at the API / CLI boundary."""
+
+    generator: SlotGenerator
+    solver: BlindSolver
+    critic: QuestionCritic
+    generator_model: str
+
+
+def _alternate_window(
+    windows: Sequence[SourceWindow],
+    current: SourceWindow,
+) -> SourceWindow | None:
+    """Select an alternate SourceWindow preferring the same chapter node and nearest span."""
+    candidates = [w for w in windows if w.id != current.id]
+    if not candidates:
+        return None
+    candidates.sort(key=lambda w: (w.node_id != current.node_id, abs(w.id - current.id), w.id))
+    return candidates[0]
+
+
+async def _solver_check(
+    question: GroundedBloomQuestion,
+    *,
+    material: str | None,
+    stage: SolverStage,
+    solver: BlindSolver,
+    rng: random.Random,
+) -> SolverVerdict:
+    """Run one Blind Solver stage with A/B/C/D option permutation and inverse mapping."""
+    order = list("ABCD")
+    rng.shuffle(order)
+    opt_by_label = {opt.label: opt.content for opt in question.options}
+    displayed = [
+        DisplayedOption(label=disp_lbl, content=opt_by_label[orig_lbl])
+        for disp_lbl, orig_lbl in zip("ABCD", order)
+    ]
+    req = SolverRequest(stem=question.stem, options=displayed, material=material)
+
+    try:
+        ans = await solver.solve(req)
+    except Exception as exc:
+        msg = f"error:{type(exc).__name__}: {exc}"[:300]
+        return SolverVerdict(
+            stage=stage,
+            passed=False,
+            display_order=order,
+            predicted_display="A",
+            predicted_original=order[0],
+            confidence=0.0,
+            failure_reasons=[msg],
+        )
+
+    disp_idx = "ABCD".index(ans.predicted_label)
+    predicted_original = order[disp_idx]
+    correct = predicted_original == question.answer
+    conf = float(ans.confidence)
+    reasons: list[str] = []
+
+    if stage == SolverStage.PERMUTED:
+        passed = correct and conf >= SOLVER_CONFIDENCE_MIN
+        if not correct:
+            chosen_preview = opt_by_label[predicted_original][:40]
+            reasons.append(
+                f"blind_solver_wrong: 选了原选项{predicted_original}「{chosen_preview}」"
+                f"(显示位{ans.predicted_label}) 置信度{conf:.2f}"
+            )
+        elif conf < SOLVER_CONFIDENCE_MIN:
+            reasons.append(
+                f"blind_solver_low_confidence: {conf:.2f} < {SOLVER_CONFIDENCE_MIN:.2f}"
+            )
+    else:
+        passed = not (correct and conf >= SOLVER_CONFIDENCE_MIN)
+        if not passed:
+            reasons.append(
+                f"shortcut_leak: 无材料仅凭题干选项以置信度{conf:.2f}猜中标答{question.answer}；"
+                f"线索：{ans.cue or '未说明'}"
+            )
+
+    return SolverVerdict(
+        stage=stage,
+        passed=passed,
+        display_order=order,
+        predicted_display=ans.predicted_label,
+        predicted_original=predicted_original,
+        confidence=conf,
+        failure_reasons=reasons,
+    )
+
+
+async def verify_question_slot(
+    slot: BloomSlot,
+    *,
+    windows: Sequence[SourceWindow],
+    artifact: VideoArtifact,
+    generator: SlotGenerator,
+    solver: BlindSolver,
+    critic: QuestionCritic,
+    rng: random.Random,
+) -> SlotOutcome:
+    """Execute bounded two-stage Blind Solver + Critic verification loop for one slot.
+
+    Budget: 1 initial attempt + up to MAX_REPAIRS (2) local repairs + up to MAX_WINDOW_SWITCHES (1)
+    alternate-window retry (max 4 total attempts). Never loops unboundedly.
+    """
+    windows_by_id = {w.id: w for w in windows}
+    if slot.suggested_window_id not in windows_by_id:
+        raise ValueError(f"suggested_window_id {slot.suggested_window_id} not found in windows")
+
+    window = windows_by_id[slot.suggested_window_id]
+    feedback: tuple[str, ...] = ()
+    previous: GroundedBloomQuestion | None = None
+    repairs = 0
+    switched = False
+    action = AttemptAction.INITIAL
+    attempts: list[SlotAttempt] = []
+    max_attempts = 1 + MAX_REPAIRS + MAX_WINDOW_SWITCHES
+
+    for attempt_no in range(1, max_attempts + 1):
+        question: GroundedBloomQuestion | None = None
+        solver_verdicts: list[SolverVerdict] = []
+        critic_verdict: CriticVerdict | None = None
+        reject_stage: str | None = None
+        failure_reasons: list[str] = []
+
+        # 1. Generate (or locally repair) draft and ground deterministically
+        try:
+            draft = await generator.generate(
+                GenerationRequest(
+                    bloom_level=slot.bloom_level,
+                    window=window,
+                    feedback=feedback,
+                    previous=previous,
+                )
+            )
+            if draft.bloom_level != slot.bloom_level:
+                raise ValueError(
+                    f"bloom_level mismatch: expected {slot.bloom_level.value}, got {draft.bloom_level.value}"
+                )
+            if draft.source_window_id != window.id:
+                raise ValueError(
+                    f"source_window_id mismatch: expected {window.id}, got {draft.source_window_id}"
+                )
+            question = ground_draft_question(draft, windows, artifact)
+        except Exception as exc:
+            reject_stage = "generation"
+            failure_reasons = [f"{type(exc).__name__}: {exc}"[:300]]
+
+        # 2. Blind Solver Stage 1 (permuted with material)
+        if reject_stage is None and question is not None:
+            v1 = await _solver_check(
+                question,
+                material=window.text,
+                stage=SolverStage.PERMUTED,
+                solver=solver,
+                rng=rng,
+            )
+            solver_verdicts.append(v1)
+            if not v1.passed:
+                reject_stage = SolverStage.PERMUTED.value
+                failure_reasons = list(v1.failure_reasons)
+
+        # 3. Blind Solver Stage 2 (context-free shortcut check for apply / analyze)
+        if (
+            reject_stage is None
+            and question is not None
+            and slot.bloom_level in _SHORTCUT_CHECK_LEVELS
+        ):
+            v2 = await _solver_check(
+                question,
+                material=None,
+                stage=SolverStage.SHORTCUT,
+                solver=solver,
+                rng=rng,
+            )
+            solver_verdicts.append(v2)
+            if not v2.passed:
+                reject_stage = SolverStage.SHORTCUT.value
+                failure_reasons = list(v2.failure_reasons)
+
+        # 4. Three-dimensional Critic with server-side hard_passed()
+        if reject_stage is None and question is not None:
+            try:
+                critic_verdict = await critic.critique(question, window)
+                if not critic_verdict.hard_passed(slot.bloom_level):
+                    reject_stage = "critic"
+                    summary = (
+                        f"critic_scores f={critic_verdict.faithfulness} "
+                        f"u={critic_verdict.uniqueness} "
+                        f"b={critic_verdict.bloom_alignment} "
+                        f"predicted={critic_verdict.predicted_bloom.value}"
+                    )
+                    failure_reasons = [*critic_verdict.fix_instructions, summary]
+            except Exception as exc:
+                reject_stage = "critic"
+                failure_reasons = [f"error:{type(exc).__name__}: {exc}"[:300]]
+
+        candidate_dict = question.model_dump(mode="json") if question is not None else None
+
+        # Accepted!
+        if reject_stage is None and question is not None:
+            attempts.append(
+                SlotAttempt(
+                    attempt_no=attempt_no,
+                    action=action,
+                    source_window_id=window.id,
+                    decision=AttemptDecision.ACCEPTED,
+                    reject_stage=None,
+                    failure_reasons=[],
+                    solver_verdicts=solver_verdicts,
+                    critic=critic_verdict,
+                    candidate=candidate_dict,
+                )
+            )
+            return SlotOutcome(
+                slot_index=slot.slot_index,
+                bloom_level=slot.bloom_level,
+                status="accepted",
+                question=question,
+                attempts=attempts,
+            )
+
+        # Failed: route to local repair, alternate window switch, or final elimination
+        if repairs < MAX_REPAIRS:
+            decision = AttemptDecision.REPAIRED
+            attempts.append(
+                SlotAttempt(
+                    attempt_no=attempt_no,
+                    action=action,
+                    source_window_id=window.id,
+                    decision=decision,
+                    reject_stage=reject_stage,
+                    failure_reasons=failure_reasons,
+                    solver_verdicts=solver_verdicts,
+                    critic=critic_verdict,
+                    candidate=candidate_dict,
+                )
+            )
+            repairs += 1
+            action = AttemptAction.REPAIR
+            feedback = tuple(failure_reasons)
+            previous = question
+            continue
+
+        if not switched:
+            alt_window = _alternate_window(windows, window)
+            if alt_window is not None:
+                attempts.append(
+                    SlotAttempt(
+                        attempt_no=attempt_no,
+                        action=action,
+                        source_window_id=window.id,
+                        decision=AttemptDecision.REPAIRED,
+                        reject_stage=reject_stage,
+                        failure_reasons=failure_reasons,
+                        solver_verdicts=solver_verdicts,
+                        critic=critic_verdict,
+                        candidate=candidate_dict,
+                    )
+                )
+                switched = True
+                window = alt_window
+                action = AttemptAction.WINDOW_SWITCH
+                feedback = ()
+                previous = None
+                continue
+
+        attempts.append(
+            SlotAttempt(
+                attempt_no=attempt_no,
+                action=action,
+                source_window_id=window.id,
+                decision=AttemptDecision.REJECTED,
+                reject_stage=reject_stage,
+                failure_reasons=failure_reasons,
+                solver_verdicts=solver_verdicts,
+                critic=critic_verdict,
+                candidate=candidate_dict,
+            )
+        )
+        return SlotOutcome(
+            slot_index=slot.slot_index,
+            bloom_level=slot.bloom_level,
+            status="eliminated",
+            question=None,
+            attempts=attempts,
+        )
+
+    if attempts and attempts[-1].decision != AttemptDecision.REJECTED:
+        attempts[-1] = attempts[-1].model_copy(update={"decision": AttemptDecision.REJECTED})
+    return SlotOutcome(
+        slot_index=slot.slot_index,
+        bloom_level=slot.bloom_level,
+        status="eliminated",
+        question=None,
+        attempts=attempts,
+    )
+
+
+class PydanticAiSlotGenerator:
+    """PydanticAI adapter implementing SlotGenerator on ModelTier.STRONG."""
+
+    def __init__(self, model: Any | None = None, *, retries: int = 2) -> None:
+        self.model = model if model is not None else build_pydantic_ai_model(ModelTier.STRONG)
+        self.retries = retries
+
+    async def generate(self, req: GenerationRequest) -> DraftBloomQuestion:
+        agent: Agent[None, DraftBloomQuestion] = Agent(
+            model=self.model,
+            output_type=DraftBloomQuestion,
+            system_prompt=_BLOOM_SYSTEM_PROMPT,
+            retries=self.retries,
+        )
+
+        @agent.output_validator
+        def _validate_single(draft: DraftBloomQuestion) -> DraftBloomQuestion:
+            if draft.bloom_level != req.bloom_level:
+                raise ModelRetry(
+                    f"Expected bloom_level={req.bloom_level.value}, got {draft.bloom_level.value}."
+                )
+            if draft.source_window_id != req.window.id:
+                raise ModelRetry(
+                    f"Expected source_window_id={req.window.id}, got {draft.source_window_id}."
+                )
+            return draft
+
+        payload: dict[str, Any] = {
+            "target_bloom_level": req.bloom_level.value,
+            "window": {
+                "source_window_id": req.window.id,
+                "chapter_title": req.window.chapter_title,
+                "text": req.window.text,
+            },
+        }
+        if req.previous is not None:
+            payload["previous_draft"] = {
+                "bloom_level": req.previous.bloom_level.value,
+                "stem": req.previous.stem,
+                "options": [opt.model_dump() for opt in req.previous.options],
+                "answer": req.previous.answer,
+                "analysis": req.previous.analysis,
+                "source_window_id": req.previous.source_window_id,
+            }
+            payload["feedback"] = list(req.feedback)
+            prompt = (
+                "请仅针对以下问题做局部修复并输出完整修订后的单选题 JSON，"
+                "保持 source_window_id 与 bloom_level 不变，确保四项选项长度均衡且干扰项误解元数据完整。\n"
+                f"上下文：{json.dumps(payload, ensure_ascii=False)}"
+            )
+        else:
+            if req.feedback:
+                payload["feedback"] = list(req.feedback)
+            prompt = (
+                f"请严格依据所给字幕窗口生成 1 道 {req.bloom_level.value} 层级中文单选题，"
+                f"必须使用 source_window_id={req.window.id}。\n"
+                f"上下文：{json.dumps(payload, ensure_ascii=False)}"
+            )
+        result = await agent.run(prompt)
+        return result.output
+
+
+class PydanticAiBlindSolver:
+    """PydanticAI adapter implementing BlindSolver on ModelTier.FAST."""
+
+    _SYSTEM_PROMPT = (
+        "你是一名参加随堂测验的学生作答者，只能根据当前输入题干、选项和提供的参考材料作答。"
+        "你必须输出 predicted_label（A/B/C/D）、confidence（0 到 1 之间的小数）以及依赖的简短 cue。"
+        "如果未提供参考材料，请诚实判断自己能否仅凭题干与选项结构猜出答案并在 cue 中说明所依赖线索。"
+    )
+
+    def __init__(self, model: Any | None = None, *, retries: int = 1) -> None:
+        self.model = model if model is not None else build_pydantic_ai_model(ModelTier.FAST)
+        self.retries = retries
+
+    async def solve(self, req: SolverRequest) -> SolverAnswer:
+        agent: Agent[None, SolverAnswer] = Agent(
+            model=self.model,
+            output_type=SolverAnswer,
+            system_prompt=self._SYSTEM_PROMPT,
+            retries=self.retries,
+        )
+        material_note = (
+            f"参考材料：\n{req.material}"
+            if req.material is not None
+            else "注意：当前没有任何材料，请仅根据题干和选项本身尝试作答并评估信心。"
+        )
+        options_text = "\n".join(f"{opt.label}. {opt.content}" for opt in req.options)
+        prompt = f"题干：{req.stem}\n选项：\n{options_text}\n\n{material_note}"
+        result = await agent.run(prompt)
+        return result.output
+
+
+class PydanticAiCritic:
+    """PydanticAI adapter implementing QuestionCritic on ModelTier.STRONG."""
+
+    _SYSTEM_PROMPT = (
+        "你是严谨的教学质量评审专家。请依据提供的字幕窗口文本，从三个维度对候选单选题进行 1-5 分整数评分：\n"
+        "1. faithfulness（1-5）：题干、答案与解析是否严格忠实于给定字幕窗口且无外部幻觉。\n"
+        "2. uniqueness（1-5）：是否仅有一个毫无歧义的正确答案，三个干扰项是否真实可信且具有区分度。\n"
+        "3. bloom_alignment（1-5）：题目真实考察的认知层次是否匹配目标布鲁姆层级（remember/understand/apply/analyze）。\n"
+        "同时独立给出你判定的 predicted_bloom，若任一项不足 4 分或层级不匹配，在 fix_instructions 中给出具体可执行的修改建议。"
+    )
+
+    def __init__(self, model: Any | None = None, *, retries: int = 1) -> None:
+        self.model = model if model is not None else build_pydantic_ai_model(ModelTier.STRONG)
+        self.retries = retries
+
+    async def critique(
+        self,
+        question: GroundedBloomQuestion,
+        window: SourceWindow,
+    ) -> CriticVerdict:
+        agent: Agent[None, CriticVerdict] = Agent(
+            model=self.model,
+            output_type=CriticVerdict,
+            system_prompt=self._SYSTEM_PROMPT,
+            retries=self.retries,
+        )
+        payload = {
+            "target_bloom_level": question.bloom_level.value,
+            "source_window_text": window.text,
+            "question": {
+                "stem": question.stem,
+                "options": [opt.model_dump() for opt in question.options],
+                "answer": question.answer,
+                "analysis": question.analysis,
+            },
+        }
+        prompt = f"请评审以下候选题目并输出结构化评分与修改指令：\n{json.dumps(payload, ensure_ascii=False)}"
+        result = await agent.run(prompt)
+        return result.output
+
+
+def build_default_v2_agents() -> V2Agents:
+    """Construct heterogeneous default V2 agents (Generator/Critic=STRONG, BlindSolver=FAST)."""
+    strong_gen_model = build_pydantic_ai_model(ModelTier.STRONG)
+    fast_solver_model = build_pydantic_ai_model(ModelTier.FAST)
+    strong_critic_model = build_pydantic_ai_model(ModelTier.STRONG)
+    return V2Agents(
+        generator=PydanticAiSlotGenerator(strong_gen_model),
+        solver=PydanticAiBlindSolver(fast_solver_model),
+        critic=PydanticAiCritic(strong_critic_model),
+        generator_model=_resolve_model_name(strong_gen_model),
     )
