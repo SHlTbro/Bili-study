@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from enum import Enum
 import re
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -210,3 +210,138 @@ class BloomGenerationResult(BaseModel):
     slots: list[dict[str, Any]] = Field(default_factory=list)
     window_count: Annotated[int, Field(ge=0, strict=True)]
     model_name: str = Field(min_length=1, max_length=128)
+
+
+# =====================================================================
+# T09: Two-stage Blind Solver, three-dimensional Critic, and slot state
+# =====================================================================
+
+SOLVER_CONFIDENCE_MIN = 0.75
+CRITIC_MIN_SCORE = 4
+MAX_REPAIRS = 2
+MAX_WINDOW_SWITCHES = 1
+PIPELINE_VARIANT_V2 = "v2_dual_verify"
+
+
+class ReviewStatus(str, Enum):
+    """Teacher verification status for V2 Bloom exercises."""
+
+    AUTO_VERIFIED = "auto_verified"
+    TEACHER_APPROVED = "teacher_approved"
+    TEACHER_REJECTED = "teacher_rejected"
+
+
+class DisplayedOption(BaseModel):
+    """Permuted option presented to Blind Solver without answer or misconception hints."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(pattern=r"^[ABCD]$")
+    content: str = Field(min_length=1, max_length=250)
+
+
+class SolverRequest(BaseModel):
+    """Input payload for Blind Solver; strictly excludes answer, analysis, and misconceptions."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    stem: str = Field(min_length=8, max_length=800)
+    options: list[DisplayedOption] = Field(min_length=4, max_length=4)
+    material: str | None = None
+
+
+class SolverAnswer(BaseModel):
+    """Structured LLM output returned by Blind Solver."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    predicted_label: str = Field(pattern=r"^[ABCD]$")
+    confidence: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    cue: str | None = Field(default=None, max_length=300)
+
+
+class SolverStage(str, Enum):
+    """Two-stage Blind Solver identifiers."""
+
+    PERMUTED = "blind_solver_permuted"
+    SHORTCUT = "blind_solver_shortcut"
+
+
+class SolverVerdict(BaseModel):
+    """Server-evaluated outcome of a single Blind Solver stage with inverse label mapping."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    stage: SolverStage
+    passed: bool
+    display_order: list[str] = Field(min_length=4, max_length=4)
+    predicted_display: str = Field(pattern=r"^[ABCD]$")
+    predicted_original: str = Field(pattern=r"^[ABCD]$")
+    confidence: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    failure_reasons: list[str] = Field(default_factory=list)
+
+
+class CriticVerdict(BaseModel):
+    """Three-dimensional Critic evaluation with server-side hard threshold enforcement."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    faithfulness: Annotated[int, Field(ge=1, le=5, strict=True)]
+    uniqueness: Annotated[int, Field(ge=1, le=5, strict=True)]
+    bloom_alignment: Annotated[int, Field(ge=1, le=5, strict=True)]
+    predicted_bloom: BloomLevel
+    fix_instructions: list[str] = Field(default_factory=list, max_length=8)
+    model_claimed_pass: bool | None = None
+
+    def hard_passed(self, target: BloomLevel) -> bool:
+        """Compute pass/fail deterministically on server; never trust model_claimed_pass."""
+        return (
+            self.faithfulness >= CRITIC_MIN_SCORE
+            and self.uniqueness >= CRITIC_MIN_SCORE
+            and self.bloom_alignment >= CRITIC_MIN_SCORE
+            and self.predicted_bloom == target
+        )
+
+
+class AttemptAction(str, Enum):
+    """Action taken for a single attempt within a bounded question slot."""
+
+    INITIAL = "initial"
+    REPAIR = "repair"
+    WINDOW_SWITCH = "window_switch"
+
+
+class AttemptDecision(str, Enum):
+    """Verification outcome persisted to exercise_generation_audit.decision."""
+
+    ACCEPTED = "accepted"
+    REPAIRED = "repaired"
+    REJECTED = "rejected"
+
+
+class SlotAttempt(BaseModel):
+    """Full provenance of one attempt inside verify_question_slot()."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    attempt_no: Annotated[int, Field(ge=1, le=1 + MAX_REPAIRS + MAX_WINDOW_SWITCHES, strict=True)]
+    action: AttemptAction
+    source_window_id: Annotated[int, Field(ge=0, strict=True)]
+    decision: AttemptDecision
+    reject_stage: str | None = Field(default=None, max_length=64)
+    failure_reasons: list[str] = Field(default_factory=list)
+    solver_verdicts: list[SolverVerdict] = Field(default_factory=list)
+    critic: CriticVerdict | None = None
+    candidate: dict[str, Any] | None = None
+
+
+class SlotOutcome(BaseModel):
+    """Final bounded verification result for a single BloomSlot."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    slot_index: Annotated[int, Field(ge=0, strict=True)]
+    bloom_level: BloomLevel
+    status: Literal["accepted", "eliminated"]
+    question: GroundedBloomQuestion | None = None
+    attempts: list[SlotAttempt] = Field(min_length=1)
