@@ -20,7 +20,9 @@
 
 - **VideoArtifact Publication Authority**: Only `READY` publications in MySQL participate in student retrieval and exercise generation.
 - **Vector Space Lock**: Milvus ingestion and retrieval must share the same 1024-dim `BGE-M3` encoder; silent fallback to synthetic vectors is forbidden.
-- **Prerequisite DAG (`kg_prereq_edge`, T11–T12)**: MySQL holds authoritative edges including `teacher_verified` locks; Neo4j stores a pure-Cypher projection (`(:KnowledgePoint)-[:PREREQ]->(:KnowledgePoint)`) queried with bounded `1..4` hops and zero APOC procedures.
+- **Prerequisite DAG (`deploy/migrations/003_kg_prereq.sql`, T11–T12)**: Purely additive MySQL 8 (`utf8mb4_0900_ai_ci`) authoritative tables keeping legacy tables untouched; Neo4j stores a pure-Cypher projection (`(:KnowledgePoint)-[:PREREQ]->(:KnowledgePoint)`) queried with bounded `1..4` hops and zero APOC procedures:
+  - `kg_knowledge_point` (`id`, `series_id` FK, `kp_code`, `name`, `aliases_json`, `primary_video_id` FK, `primary_start_ms`, `primary_end_ms`, `topo_level`, `created_at`, `updated_at`; unique `uk_kg_kp_series_code(series_id, kp_code)`)
+  - `kg_prereq_edge` (`id`, `series_id` FK, `from_kp_code`, `to_kp_code`, `weight`, `llm_conf`, `temporal_bonus`, `teacher_verified`, `edge_status`, `created_at`, `updated_at`; unique `uk_kg_edge_series_pair(series_id, from_kp_code, to_kp_code)`)
 - **Mastery & Spaced Repetition (T13)**: Isolated under `/api/review/mastery/*` so legacy `/api/courses/{id}/reviews` remains untouched.
 - **Bloom Exercise Companion Tables (`deploy/migrations/001_bloom_meta.sql`, T08–T10)**: Purely additive MySQL 8 (`utf8mb4_0900_ai_ci`) tables keeping legacy `question` untouched:
   - `question_bloom_meta` (`question_id` PK/FK, `video_id` FK, `artifact_sha256`, `bloom_level`, `source_window_id`, `node_id`, `start_ms`, `end_ms`, `evidence_quote`, `distractor_misconceptions_json`, `critic_scores_json`, `blind_solver_passed`, `generator_model`)
