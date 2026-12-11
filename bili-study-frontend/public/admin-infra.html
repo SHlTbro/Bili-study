@@ -236,6 +236,7 @@ td code,td .mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font
   <!-- 依赖健康条 -->
   <div class="deps" id="deps" role="status" aria-live="polite">
     <span class="chip"><span class="dot"></span>Redis 检测中</span>
+    <span class="chip"><span class="dot"></span>GPU 守护检测中</span>
     <span class="chip"><span class="dot"></span>MongoDB 检测中</span>
     <span class="chip"><span class="dot"></span>事件流检测中</span>
   </div>
@@ -266,6 +267,29 @@ td code,td .mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font
     <div class="note" id="raw-line">快照未加载。</div>
 
     <div class="grid">
+      <!-- 0 GPU 显存守护与推理通道 (T05) -->
+      <div class="card clay-tint" id="card-gpu-guard">
+        <div class="c-title">
+          <svg aria-hidden="true"><use href="/assets/icons/icons.svg#ic-gear"/></svg>
+          <span>GPU 显存守护与推理通道</span><span class="pill" id="k-gpu-channel">检测中</span>
+        </div>
+        <div class="c-sub">单线程 GPU Executor + <code>edu:gpu:offline_lease</code> 跨进程租约
+          （<code>app/core/gpu_guard.py</code>）。设备：<code id="k-gpu-device">—</code>。</div>
+        <div class="metrics">
+          <div class="metric s"><div class="m-lb">已分配 VRAM</div><div class="m-val" id="k-gpu-alloc">—</div></div>
+          <div class="metric p"><div class="m-lb">峰值 VRAM</div><div class="m-val" id="k-gpu-peak">—</div></div>
+          <div class="metric l"><div class="m-lb">总显存</div><div class="m-val" id="k-gpu-total">—</div></div>
+        </div>
+        <div class="tbl-wrap">
+          <table>
+            <caption class="visually-hidden">GPU 显存与通道实时状态</caption>
+            <thead><tr><th>监测项</th><th>实时状态</th></tr></thead>
+            <tbody id="gpu-rows"></tbody>
+          </table>
+        </div>
+        <div id="gpu-bad" hidden></div>
+      </div>
+
       <!-- ① 限流计数 -->
       <div class="card">
         <div class="c-title">
@@ -482,6 +506,7 @@ function render(d) {
   /* 依赖健康条 */
   var deps = [
     { ok: !!redis.available, label: "Redis " + (redis.endpoint || "") + (redis.ping ? " · PING ok" : "") },
+    { ok: !!((d && d.gpu) && d.gpu.available), label: "GPU " + (((d && d.gpu) && (d.gpu.device_name || (d.gpu.cuda_available ? "CUDA" : "CPU/Cloud"))) || "—") + " · " + (((d && d.gpu) && d.gpu.channel_mode) || "unknown") },
     { ok: !!mongo.available, label: "MongoDB " + (mongo.database || "") },
     { ok: !!ev.available, label: "learning_event" }
   ];
@@ -503,7 +528,46 @@ function render(d) {
       + " ｜ <b>限流</b> 命中=" + fmt(rl.hits_total) + " 拒绝=" + fmt(rl.rejected) + " 活跃键=" + fmt(rl.keys_active)
       + " ｜ <b>缓存</b> 族=" + esc(cache.probe_key_pattern || "—") + " 样本=" + esc(cache.sample_key || "无")
       + " ｜ <b>锁</b> " + fmt(locks.count)
-      + " ｜ <b>队列</b> " + fmt(queues.count) + " 条 / 深度 " + fmt(queues.total_depth);
+      + " ｜ <b>队列</b> " + fmt(queues.count) + " 条 / 深度 " + fmt(queues.total_depth)
+      + " ｜ <b>GPU</b> " + esc((d && d.gpu && d.gpu.channel_mode) || "—")
+      + " VRAM=" + (d && d.gpu && d.gpu.allocated_mb !== undefined && d.gpu.allocated_mb !== null ? esc(d.gpu.allocated_mb) + "MB" : "—")
+      + " 峰值=" + (d && d.gpu && d.gpu.peak_allocated_mb !== undefined && d.gpu.peak_allocated_mb !== null ? esc(d.gpu.peak_allocated_mb) + "MB" : "—");
+  }
+
+  /* 0 GPU 显存守护与推理通道 (T05) */
+  var gpu = (d && d.gpu) || {};
+  var gChan = document.getElementById("k-gpu-channel");
+  if (gChan) gChan.textContent = gpu.channel_mode || "unknown";
+  var gDev = document.getElementById("k-gpu-device");
+  if (gDev) gDev.textContent = gpu.device_name || (gpu.cuda_available ? "CUDA GPU" : "无 CUDA（CPU/云端模式）");
+  var gAlloc = document.getElementById("k-gpu-alloc");
+  if (gAlloc) gAlloc.innerHTML = gpu.available ? esc(gpu.allocated_mb) + " <small>MB</small>" : "—";
+  var gPeak = document.getElementById("k-gpu-peak");
+  if (gPeak) gPeak.innerHTML = gpu.available ? esc(gpu.peak_allocated_mb) + " <small>MB</small>" : "—";
+  var gTotal = document.getElementById("k-gpu-total");
+  if (gTotal) gTotal.innerHTML = gpu.available ? esc(gpu.total_mb) + " <small>MB</small>" : "—";
+  var gRows = document.getElementById("gpu-rows");
+  if (gRows) {
+    var leaseTag = gpu.offline_lease_active
+      ? '<span class="tag warn">离线独占中' + (gpu.offline_lease_ttl_seconds > 0 ? " (" + fmt(gpu.offline_lease_ttl_seconds) + "s)" : "") + "</span>"
+      : '<span class="tag">空闲（在线优先）</span>';
+    var bgeTag = gpu.bge_m3_loaded ? '<span class="tag">常驻</span>' : '<span class="tag mute">按需懒加载</span>';
+    var rkTag = gpu.reranker_loaded
+      ? '<span class="tag">已加载' + (gpu.reranker_idle_seconds !== null && gpu.reranker_idle_seconds !== undefined ? " · 空闲 " + esc(gpu.reranker_idle_seconds) + "s" : "") + "</span>"
+      : '<span class="tag mute">未加载 / 已回收</span>';
+    gRows.innerHTML = ""
+      + "<tr><td>离线租约 <code>edu:gpu:offline_lease</code></td><td>" + leaseTag + "</td></tr>"
+      + "<tr><td>BGE-M3（1024 维 VEC-LOCK）</td><td>" + bgeTag + "</td></tr>"
+      + "<tr><td>Reranker（Top-" + esc(gpu.rerank_max_docs || 20) + " / " + esc(gpu.reranker_idle_evict_seconds || 180) + "s 回收）</td><td>" + rkTag + "</td></tr>"
+      + "<tr><td>CUDA 分配器配置</td><td><code>" + esc(gpu.allocator_conf || "—") + "</code></td></tr>";
+  }
+  var gBad = document.getElementById("gpu-bad");
+  if (gBad) {
+    if (!gpu.available) {
+      gBad.hidden = false;
+      gBad.className = "dep-bad";
+      gBad.innerHTML = "<b>GPU 探针降级</b>：" + esc(gpu.error || "暂不可用");
+    } else { gBad.hidden = true; }
   }
 
   /* ① 限流 */

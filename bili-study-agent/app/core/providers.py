@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
@@ -904,3 +905,470 @@ def build_pydantic_ai_model(
 ) -> Any:
     """Convenience module-level wrapper delegating to the default AsyncLLMGateway."""
     return get_llm_gateway().build_pydantic_ai_model(tier, model=model)
+
+
+# ============================================================
+# Embedding & Rerank Providers (T05: GpuResourceGuard + VEC-LOCK)
+# ============================================================
+VEC_LOCK_DIM = 1024
+_FORBIDDEN_PSEUDO_BACKENDS = ("sha256", "pseudo", "fake", "hash")
+
+
+class VectorSpaceLockError(RuntimeError):
+    """Raised when an embedding violates the 1024-dim BGE-M3 VEC-LOCK contract."""
+
+    def __init__(self, message: str, *, error_code: str = "50310") -> None:
+        super().__init__(message)
+        self.error_code = error_code
+
+
+def _is_same_space_bge_m3_model(model_name: str) -> bool:
+    return "bge-m3" in (model_name or "").strip().lower()
+
+
+def _validate_vec_lock_vectors(
+    vectors: list[list[float]],
+    *,
+    expected_count: int,
+    backend: str,
+) -> list[list[float]]:
+    """Enforce VEC-LOCK: reject pseudo vectors, verify count == expected_count, dim == 1024, finite & non-zero."""
+    import math
+
+    lowered_backend = (backend or "").lower()
+    if any(marker in lowered_backend for marker in _FORBIDDEN_PSEUDO_BACKENDS):
+        raise VectorSpaceLockError(f"VEC-LOCK forbids synthetic/pseudo vector backend '{backend}'")
+    if len(vectors) != expected_count:
+        raise VectorSpaceLockError(
+            f"VEC-LOCK vector count mismatch from '{backend}': expected {expected_count}, got {len(vectors)}"
+        )
+    validated: list[list[float]] = []
+    for idx, vec in enumerate(vectors):
+        if len(vec) != VEC_LOCK_DIM:
+            raise VectorSpaceLockError(
+                f"VEC-LOCK dimension mismatch at index {idx} from '{backend}': "
+                f"expected {VEC_LOCK_DIM}, got {len(vec)}"
+            )
+        floats = [float(x) for x in vec]
+        if any(not math.isfinite(x) for x in floats):
+            raise VectorSpaceLockError(
+                f"VEC-LOCK non-finite value at index {idx} from '{backend}'"
+            )
+        if not any(x != 0.0 for x in floats):
+            raise VectorSpaceLockError(
+                f"VEC-LOCK zero vector rejected at index {idx} from '{backend}'"
+            )
+        validated.append(floats)
+    return validated
+
+
+@dataclass(frozen=True)
+class EmbeddingResult:
+    """Standardized 1024-dim BGE-M3 embedding output."""
+
+    vectors: list[list[float]]
+    dim: int
+    backend: str
+    model: str
+    degraded_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class RerankResult:
+    """Standardized rerank score output aligned to evaluated documents."""
+
+    scores: list[float]
+    evaluated_count: int
+    truncated_docs: int
+    backend: str
+    degraded_reason: str | None = None
+
+
+@runtime_checkable
+class EmbeddingProvider(Protocol):
+    """Public protocol seam for async 1024-dim BGE-M3 dense embedding."""
+
+    async def embed(self, texts: list[str]) -> EmbeddingResult: ...
+
+
+@runtime_checkable
+class RerankProvider(Protocol):
+    """Public protocol seam for async reranking with Top-20 cap and offline bypass."""
+
+    async def rerank(
+        self,
+        query: str,
+        documents: list[str],
+        *,
+        top_k: int | None = None,
+    ) -> RerankResult: ...
+
+
+_CPU_BGE_LOCK = threading.Lock()
+_CPU_BGE_MODEL = None
+
+
+def _default_cpu_bge_embed(texts: list[str]) -> list[list[float]]:
+    """Standalone CPU BGE-M3 encoder used only during offline GPU lease when no same-space cloud is configured."""
+    global _CPU_BGE_MODEL
+    from pathlib import Path
+
+    with _CPU_BGE_LOCK:
+        if _CPU_BGE_MODEL is None:
+            from FlagEmbedding import BGEM3FlagModel
+
+            from app.config import settings
+
+            model_path = Path(settings.BGE_M3_PATH)
+            if not model_path.exists():
+                raise VectorSpaceLockError(f"CPU BGE-M3 model directory missing: {model_path}")
+            _CPU_BGE_MODEL = BGEM3FlagModel(str(model_path), use_fp16=False, device="cpu")
+
+    import torch
+
+    from app.config import settings
+    from app.knowledge.importer import embedder
+
+    with torch.inference_mode():
+        out = _CPU_BGE_MODEL.encode(
+            texts,
+            batch_size=int(getattr(settings, "EMBED_BATCH_SIZE", 8) or 8),
+            max_length=8192,
+        )
+    raw_vecs = out.get("dense_vecs", []) if isinstance(out, dict) else out
+    return embedder._l2_normalize([[float(x) for x in v] for v in raw_vecs])  # noqa: SLF001
+
+
+class LocalOrCloudEmbedder:
+    """Async EmbeddingProvider delegating local GPU work to GpuResourceGuard with VEC-LOCK."""
+
+    def __init__(
+        self,
+        *,
+        gpu_guard: Any | None = None,
+        cloud_base_url: str = "",
+        cloud_api_key: str = "",
+        cloud_model: str = "BAAI/bge-m3",
+        timeout_s: float = 30.0,
+        cpu_embed_fn: Callable[[list[str]], list[list[float]]] | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+        redis_client: Any | None = None,
+    ) -> None:
+        from app.core.gpu_guard import get_gpu_guard
+
+        self._gpu_guard = gpu_guard or get_gpu_guard()
+        self._cloud_base_url = _normalize_base_url(cloud_base_url)
+        self._cloud_api_key = (cloud_api_key or "").strip()
+        self._cloud_model = (cloud_model or "BAAI/bge-m3").strip()
+        self._cpu_embed_fn = cpu_embed_fn or _default_cpu_bge_embed
+        self._redis_client = redis_client
+        self._client = httpx.AsyncClient(
+            http2=False,
+            timeout=httpx.Timeout(timeout=timeout_s, connect=10.0),
+            transport=transport,
+            trust_env=False,
+        )
+
+    @classmethod
+    def from_settings(cls, settings: Any, *, gpu_guard: Any | None = None) -> "LocalOrCloudEmbedder":
+        return cls(
+            gpu_guard=gpu_guard,
+            cloud_base_url=str(getattr(settings, "EMBEDDING_API_URL", "") or ""),
+            cloud_api_key=str(getattr(settings, "EMBEDDING_API_KEY", "") or ""),
+            cloud_model=str(getattr(settings, "EMBEDDING_MODEL", "BAAI/bge-m3") or "BAAI/bge-m3"),
+        )
+
+    def _has_same_space_cloud(self) -> bool:
+        return bool(
+            self._cloud_base_url
+            and self._cloud_api_key
+            and _is_same_space_bge_m3_model(self._cloud_model)
+        )
+
+    async def _embed_cloud(self, texts: list[str]) -> list[list[float]]:
+        if not self._has_same_space_cloud():
+            raise VectorSpaceLockError(
+                f"Same-space cloud BGE-M3 not configured (model={self._cloud_model!r})"
+            )
+        url = (
+            self._cloud_base_url
+            if self._cloud_base_url.endswith("/embeddings")
+            else f"{self._cloud_base_url}/embeddings"
+        )
+        resp = await self._client.post(
+            url,
+            headers={
+                "Authorization": f"Bearer {self._cloud_api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": self._cloud_model,
+                "input": texts,
+                "encoding_format": "float",
+            },
+        )
+        if resp.status_code != 200:
+            raise VectorSpaceLockError(f"Cloud BGE-M3 HTTP {resp.status_code}")
+        payload = resp.json()
+        items = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(items, list):
+            raise VectorSpaceLockError("Cloud BGE-M3 returned malformed data list")
+        ordered = sorted(items, key=lambda x: int(x.get("index", 0)) if isinstance(x, dict) else 0)
+        vecs = [item.get("embedding", []) for item in ordered if isinstance(item, dict)]
+        return _validate_vec_lock_vectors(vecs, expected_count=len(texts), backend="cloud_bge_m3")
+
+    async def _embed_cpu(self, texts: list[str]) -> list[list[float]]:
+        vecs = await asyncio.to_thread(self._cpu_embed_fn, list(texts))
+        return _validate_vec_lock_vectors(vecs, expected_count=len(texts), backend="cpu_bge_m3")
+
+    async def _embed_cloud_or_cpu(
+        self,
+        texts: list[str],
+        *,
+        cloud_reason: str,
+        cpu_reason: str,
+        context_label: str,
+    ) -> EmbeddingResult:
+        if self._has_same_space_cloud():
+            try:
+                vecs = await self._embed_cloud(texts)
+                return EmbeddingResult(
+                    vectors=vecs,
+                    dim=VEC_LOCK_DIM,
+                    backend="cloud_bge_m3",
+                    model=self._cloud_model,
+                    degraded_reason=cloud_reason,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[Embedder] {} cloud BGE-M3 failed, trying CPU BGE-M3: {}", context_label, exc)
+        try:
+            vecs = await self._embed_cpu(texts)
+            return EmbeddingResult(
+                vectors=vecs,
+                dim=VEC_LOCK_DIM,
+                backend="cpu_bge_m3",
+                model="bge-m3-cpu",
+                degraded_reason=cpu_reason,
+            )
+        except VectorSpaceLockError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise VectorSpaceLockError(
+                f"VEC-LOCK: {context_label} failed on both cloud & CPU BGE-M3 ({exc}); "
+                "pseudo vectors are forbidden"
+            ) from exc
+
+    async def embed(self, texts: list[str]) -> EmbeddingResult:
+        if not texts:
+            return EmbeddingResult(vectors=[], dim=VEC_LOCK_DIM, backend="noop", model="bge-m3")
+
+        lease_active = await self._gpu_guard.is_offline_lease_active(redis_client=self._redis_client)
+        if lease_active:
+            return await self._embed_cloud_or_cpu(
+                texts,
+                cloud_reason="offline_lease_cloud_bypass",
+                cpu_reason="offline_lease_cpu_bypass",
+                context_label="offline lease bypass",
+            )
+
+        # Normal path: local GPU BGE-M3 via GpuResourceGuard
+        try:
+            raw_vecs = await self._gpu_guard.embed_local(texts)
+            vecs = _validate_vec_lock_vectors(raw_vecs, expected_count=len(texts), backend="local_bge_m3")
+            return EmbeddingResult(
+                vectors=vecs,
+                dim=VEC_LOCK_DIM,
+                backend="local_bge_m3",
+                model="bge-m3",
+                degraded_reason=None,
+            )
+        except VectorSpaceLockError:
+            raise
+        except Exception as local_exc:  # noqa: BLE001
+            logger.warning("[Embedder] Local GPU BGE-M3 failed, attempting same-space fallback: {}", local_exc)
+
+        return await self._embed_cloud_or_cpu(
+            texts,
+            cloud_reason="local_gpu_fallback_cloud",
+            cpu_reason="local_gpu_fallback_cpu",
+            context_label="local GPU fallback",
+        )
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+
+def _rrf_passthrough_scores(count: int, *, k: float = 60.0) -> list[float]:
+    return [round(1.0 / (k + idx + 1.0), 6) for idx in range(count)]
+
+
+class LocalOrCloudReranker:
+    """Async RerankProvider delegating local GPU rerank to GpuResourceGuard with zero-500 bypass."""
+
+    def __init__(
+        self,
+        *,
+        gpu_guard: Any | None = None,
+        cloud_url: str = "",
+        cloud_api_key: str = "",
+        cloud_model: str = "BAAI/bge-reranker-v2-m3",
+        timeout_s: float = 15.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+        redis_client: Any | None = None,
+    ) -> None:
+        from app.core.gpu_guard import get_gpu_guard
+
+        self._gpu_guard = gpu_guard or get_gpu_guard()
+        self._cloud_url = _normalize_base_url(cloud_url)
+        self._cloud_api_key = (cloud_api_key or "").strip()
+        self._cloud_model = (cloud_model or "BAAI/bge-reranker-v2-m3").strip()
+        self._redis_client = redis_client
+        self._client = httpx.AsyncClient(
+            http2=False,
+            timeout=httpx.Timeout(timeout=timeout_s, connect=5.0),
+            transport=transport,
+            trust_env=False,
+        )
+
+    @classmethod
+    def from_settings(cls, settings: Any, *, gpu_guard: Any | None = None) -> "LocalOrCloudReranker":
+        return cls(
+            gpu_guard=gpu_guard,
+            cloud_url=str(getattr(settings, "RERANK_API_URL", "") or ""),
+            cloud_api_key=str(
+                getattr(settings, "RERANK_API_KEY", "") or getattr(settings, "EMBEDDING_API_KEY", "") or ""
+            ),
+            cloud_model=str(getattr(settings, "RERANK_MODEL", "BAAI/bge-reranker-v2-m3") or "BAAI/bge-reranker-v2-m3"),
+        )
+
+    def _cap_inputs(self, documents: list[str], top_k: int | None) -> tuple[list[str], int]:
+        from app.core.gpu_guard import RERANK_MAX_DOC_CHARS, RERANK_MAX_DOCS
+
+        cap_docs = min(RERANK_MAX_DOCS, max(1, int(top_k))) if top_k is not None else RERANK_MAX_DOCS
+        sliced = list(documents[:cap_docs])
+        truncated = max(0, len(documents) - len(sliced))
+        capped = [str(d or "")[:RERANK_MAX_DOC_CHARS] for d in sliced]
+        return capped, truncated
+
+    async def _rerank_cloud(self, query: str, capped_docs: list[str]) -> list[float]:
+        url = self._cloud_url if self._cloud_url.endswith("/rerank") else f"{self._cloud_url}/rerank"
+        resp = await self._client.post(
+            url,
+            headers={
+                "Authorization": f"Bearer {self._cloud_api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": self._cloud_model,
+                "query": query,
+                "documents": capped_docs,
+            },
+        )
+        if resp.status_code != 200:
+            raise RuntimeError(f"Cloud rerank HTTP {resp.status_code}")
+        data = resp.json()
+        results = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(results, list):
+            raise RuntimeError("Cloud rerank returned malformed results")
+        scores = [0.0] * len(capped_docs)
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            idx = int(item.get("index", -1))
+            if 0 <= idx < len(capped_docs):
+                scores[idx] = float(item.get("relevance_score", 0.0))
+        return scores
+
+    async def rerank(
+        self,
+        query: str,
+        documents: list[str],
+        *,
+        top_k: int | None = None,
+    ) -> RerankResult:
+        if not documents:
+            return RerankResult(scores=[], evaluated_count=0, truncated_docs=0, backend="noop")
+
+        capped_docs, truncated_docs = self._cap_inputs(documents, top_k)
+        lease_active = await self._gpu_guard.is_offline_lease_active(redis_client=self._redis_client)
+
+        if lease_active:
+            if self._cloud_url and self._cloud_api_key:
+                try:
+                    scores = await self._rerank_cloud(query, capped_docs)
+                    return RerankResult(
+                        scores=scores,
+                        evaluated_count=len(capped_docs),
+                        truncated_docs=truncated_docs,
+                        backend="cloud_rerank",
+                        degraded_reason="offline_lease_cloud_bypass",
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("[Reranker] Cloud rerank bypass failed, falling back to RRF: {}", exc)
+            return RerankResult(
+                scores=_rrf_passthrough_scores(len(capped_docs)),
+                evaluated_count=len(capped_docs),
+                truncated_docs=truncated_docs,
+                backend="rrf_passthrough",
+                degraded_reason="offline_lease_rrf_bypass",
+            )
+
+        try:
+            guard_res = await self._gpu_guard.rerank(query, documents, max_docs=top_k)
+            return RerankResult(
+                scores=guard_res.scores,
+                evaluated_count=guard_res.evaluated_count,
+                truncated_docs=guard_res.truncated_docs,
+                backend="local_gpu",
+                degraded_reason=None,
+            )
+        except Exception as exc:  # noqa: BLE001 - never return 500 on rerank failure
+            logger.warning("[Reranker] Local GPU rerank failed, falling back to RRF passthrough: {}", exc)
+            return RerankResult(
+                scores=_rrf_passthrough_scores(len(capped_docs)),
+                evaluated_count=len(capped_docs),
+                truncated_docs=truncated_docs,
+                backend="rrf_passthrough",
+                degraded_reason="local_rerank_fallback_rrf",
+            )
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+
+_default_embedder: LocalOrCloudEmbedder | None = None
+_default_reranker: LocalOrCloudReranker | None = None
+
+
+def get_embedding_provider() -> LocalOrCloudEmbedder:
+    global _default_embedder
+    if _default_embedder is None:
+        from app.config import settings
+
+        _default_embedder = LocalOrCloudEmbedder.from_settings(settings)
+    return _default_embedder
+
+
+async def close_embedding_provider() -> None:
+    global _default_embedder
+    if _default_embedder is not None:
+        inst = _default_embedder
+        _default_embedder = None
+        await inst.aclose()
+
+
+def get_rerank_provider() -> LocalOrCloudReranker:
+    global _default_reranker
+    if _default_reranker is None:
+        from app.config import settings
+
+        _default_reranker = LocalOrCloudReranker.from_settings(settings)
+    return _default_reranker
+
+
+async def close_rerank_provider() -> None:
+    global _default_reranker
+    if _default_reranker is not None:
+        inst = _default_reranker
+        _default_reranker = None
+        await inst.aclose()

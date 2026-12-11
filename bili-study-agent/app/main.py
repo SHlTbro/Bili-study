@@ -14,6 +14,11 @@ import sys
 from contextlib import asynccontextmanager
 from typing import Any
 
+# T05: Inject PYTORCH_CUDA_ALLOC_CONF before any business module or torch import.
+from app.core.gpu_guard import configure_cuda_allocator as _configure_cuda_allocator
+
+_configure_cuda_allocator()
+
 # Windows 下 asyncio 子进程（P8 MCP stdio create_subprocess_exec）需要 ProactorEventLoop；
 # 否则 SelectorEventLoop 不支持 subprocess，导致 initialize/tool call 假死无响应。
 if os.name == "nt" and sys.platform == "win32":
@@ -167,6 +172,18 @@ async def lifespan(app: FastAPI):
 
     logger.info(f"=== 存储初始化完成: {store_status} ===")
 
+    # ── T05：RTX 4060 GPU 显存守护与空闲 Reranker 回收器启动 ──
+    try:
+        from app.core.gpu_guard import get_gpu_guard as _get_gpu_guard
+
+        _gpu_guard = _get_gpu_guard()
+        _gpu_guard.start_idle_reaper()
+        app.state.gpu_guard = _gpu_guard
+        store_status["gpu_guard"] = "ok"
+    except Exception as exc:
+        logger.warning(f"[GpuGuard] 启动失败（降级运行，不阻断服务）: {type(exc).__name__}: {exc}")
+        store_status["gpu_guard"] = f"error: {exc}"
+
     # ── 预热阶段：后端感知预热（不阻塞启动，避免首个用户 10~44s 冷启动） ──
     # task39 GWT③：jieba + embedding（云端连接池 / 本地 BGE 二选一）+ reranker
     # （sidecar 优先，不可达才落本地进程内模型），逐组件记录耗时供 /health/warmup 观测。
@@ -228,6 +245,21 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"记忆 worker 停止异常（忽略继续关闭）: {type(e).__name__}: {e}")
     warmup_task.cancel()
+    # ── T05：平滑关闭 GPU 守护线程池及异步 Provider 连接池 ──
+    try:
+        from app.core.gpu_guard import close_gpu_guard as _close_gpu_guard
+        from app.core.providers import (
+            close_embedding_provider as _close_embedder,
+            close_llm_gateway as _close_llm_gw,
+            close_rerank_provider as _close_reranker,
+        )
+
+        await _close_embedder()
+        await _close_reranker()
+        await _close_llm_gw()
+        await _close_gpu_guard()
+    except Exception as e:
+        logger.warning(f"[GpuGuard] 关闭异常（忽略继续关闭存储）: {type(e).__name__}: {e}")
     # ── W-NEXT-OTLP-001：OTLP 导出器关闭（清空缓冲 + state=disabled，lifespan 兜底）──
     try:
         from app.observability.otlp import shutdown_otlp as _shutdown_otlp
