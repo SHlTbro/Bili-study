@@ -370,3 +370,114 @@ class TestBlindSolverPermutationSlice2:
             SolverStage.PERMUTED.value,
         ]
         assert outcome.attempts[-1].decision == AttemptDecision.REJECTED
+
+
+class TestBlindSolverShortcutSlice3:
+    @pytest.mark.asyncio
+    async def test_apply_question_with_lexical_leak_is_caught_by_shortcut_check_and_repaired(
+        self,
+    ) -> None:
+        artifact = _make_artifact(single_window=False)
+        windows = extract_source_windows(artifact)
+        slot = BloomSlot(slot_index=2, bloom_level=BloomLevel.APPLY, suggested_window_id=0)
+
+        leaky_keyword = "超参数退火核"
+        leaky_correct = f"使用{leaky_keyword}策略调整步长"
+        clean_correct = "根据当前梯度幅度动态缩放更新步长"
+
+        class _RepairingGenerator:
+            def __init__(self) -> None:
+                self.requests: list[GenerationRequest] = []
+
+            async def generate(self, req: GenerationRequest) -> DraftBloomQuestion:
+                self.requests.append(req)
+                if req.previous is None:
+                    return _make_draft(
+                        bloom_level=BloomLevel.APPLY,
+                        window_id=req.window.id,
+                        answer="C",
+                        stem=f"在工程实践中，若需实施{leaky_keyword}来避免震荡，应采用何种做法？",
+                        correct_text=leaky_correct,
+                    )
+                return _make_draft(
+                    bloom_level=BloomLevel.APPLY,
+                    window_id=req.window.id,
+                    answer="C",
+                    stem="当深层网络在训练后期出现损失震荡时，以下哪项调参做法最有效？",
+                    correct_text=clean_correct,
+                )
+
+        class _ShortcutAwareSolver:
+            def __init__(self) -> None:
+                self.requests: list[SolverRequest] = []
+
+            async def solve(self, req: SolverRequest) -> SolverAnswer:
+                self.requests.append(req)
+                if req.material is not None:
+                    for opt in req.options:
+                        if opt.content in (leaky_correct, clean_correct):
+                            return SolverAnswer(
+                                predicted_label=opt.label,
+                                confidence=0.9,
+                                cue="依据材料作答",
+                            )
+                    return SolverAnswer(predicted_label="A", confidence=0.2, cue="未命中")
+
+                for opt in req.options:
+                    if leaky_keyword in req.stem and leaky_keyword in opt.content:
+                        return SolverAnswer(
+                            predicted_label=opt.label,
+                            confidence=0.9,
+                            cue="题干关键词与选项重合",
+                        )
+                return SolverAnswer(predicted_label="A", confidence=0.35, cue="无明显语法线索")
+
+        generator = _RepairingGenerator()
+        solver = _ShortcutAwareSolver()
+        critic = _AlwaysPassCritic(BloomLevel.APPLY)
+
+        outcome = await verify_question_slot(
+            slot,
+            windows=windows,
+            artifact=artifact,
+            generator=generator,
+            solver=solver,
+            critic=critic,
+            rng=random.Random(7),
+        )
+        assert outcome.status == "accepted"
+        assert len(outcome.attempts) == 2
+
+        first = outcome.attempts[0]
+        assert first.decision == AttemptDecision.REPAIRED
+        assert first.reject_stage == SolverStage.SHORTCUT.value
+        assert any("shortcut_leak" in r and "题干关键词与选项重合" in r for r in first.failure_reasons)
+
+        second_req = generator.requests[1]
+        assert second_req.previous is not None
+        assert any("shortcut_leak" in r and "题干关键词与选项重合" in r for r in second_req.feedback)
+        assert outcome.attempts[1].decision == AttemptDecision.ACCEPTED
+
+    @pytest.mark.asyncio
+    async def test_remember_question_skips_stage2_shortcut_check(self) -> None:
+        artifact = _make_artifact(single_window=False)
+        windows = extract_source_windows(artifact)
+        slot = BloomSlot(slot_index=0, bloom_level=BloomLevel.REMEMBER, suggested_window_id=0)
+        correct_text = "利用链式法则将输出层误差逐层回传"
+
+        generator = _FixedGenerator(bloom_level=BloomLevel.REMEMBER, answer="B", correct_text=correct_text)
+        solver = _SmartSolver(correct_text, confidence=0.9)
+        critic = _AlwaysPassCritic(BloomLevel.REMEMBER)
+
+        outcome = await verify_question_slot(
+            slot,
+            windows=windows,
+            artifact=artifact,
+            generator=generator,
+            solver=solver,
+            critic=critic,
+            rng=random.Random(1),
+        )
+        assert outcome.status == "accepted"
+        assert len(solver.requests) == 1
+        assert solver.requests[0].material is not None
