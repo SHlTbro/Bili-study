@@ -19,7 +19,7 @@ Host (Windows 10 · RTX 4060 8GB)                     CentOS 7 VM (192.168.85.10
 
 | Pillar | Target Modules | Responsibility | Status |
 |---|---|---|---|
-| **D · Evidence-Anchored Assessment** | `app/domains/video_learning/{bloom_schemas,exercise_pipeline,diagnosis}.py` | Bloom 4-tier `PydanticAI` generation, deterministic `SourceWindow` binding, two-stage Blind Solver + Critic, O(1) misconception diagnosis & variant pool | Planned (T08–T10) |
+| **D · Evidence-Anchored Assessment** | `app/domains/video_learning/{bloom_schemas,exercise_pipeline,diagnosis}.py` | Bloom 4-tier `PydanticAI` generation, deterministic `SourceWindow` binding, two-stage Blind Solver + Critic, O(1) misconception diagnosis & variant pool | T08–T09 landed, T10 planned |
 | **B · Prerequisite DAG & Remediation** | `app/domains/kg/{extractor,dag_builder,neo4j_repo,calibrate_router}.py`, `app/domains/review/mastery/` | Multi-part `KnowledgePoint` extraction, deterministic cycle-breaking DAG, pure-Cypher Neo4j projection, `pyBKT × py-fsrs` mastery decay & MP-MRP `RemediationPath` | Planned (T11–T14) |
 | **C · Async Lightweight Tutoring** | `app/core/{providers,gpu_guard}.py`, `app/ai_engine/` | Multi-provider LLM circuit breaker, RTX 4060 VRAM guard + Redis offline lease, `EduHarness` (`StudyScope` auth, zero-recall recovery, Int8 semantic cache, 48-char Socratic window), 4-node LangGraph | Planned (T04–T07) |
 
