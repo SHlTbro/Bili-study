@@ -431,18 +431,56 @@ async def collect_learning_event_sample() -> dict[str, Any]:
 
 
 # ============================================================
+# GPU 显存守护与推理通道快照（只读 · T05）
+# ============================================================
+async def collect_gpu_snapshot() -> dict[str, Any]:
+    """只读采集 GpuResourceGuard 显存水位、模型驻留、通道模式与 Redis 离线租约 TTL。"""
+    try:
+        from app.core.gpu_guard import OFFLINE_LEASE_KEY, get_gpu_guard
+
+        guard = get_gpu_guard()
+        lease_ttl = await guard.get_offline_lease_ttl()
+        snap = guard.snapshot(offline_lease_ttl=lease_ttl)
+        snap["available"] = True
+        snap["offline_lease_key"] = OFFLINE_LEASE_KEY
+        return snap
+    except Exception as exc:  # noqa: BLE001 - 面板分节自降级，绝不抛 5xx
+        logger.warning(f"[Infra] GPU 快照失败（分节降级）: {type(exc).__name__}: {exc}")
+        return {
+            "available": False,
+            "cuda_available": False,
+            "device_name": None,
+            "allocated_mb": 0.0,
+            "reserved_mb": 0.0,
+            "peak_allocated_mb": 0.0,
+            "total_mb": 0.0,
+            "free_mb": 0.0,
+            "utilization_pct": 0.0,
+            "bge_m3_loaded": False,
+            "reranker_loaded": False,
+            "offline_lease_active": False,
+            "offline_lease_ttl_seconds": None,
+            "channel_mode": "unknown",
+            "allocator_conf": "",
+            "error": f"{type(exc).__name__}: {str(exc)[:160]}",
+        }
+
+
+# ============================================================
 # 总入口
 # ============================================================
 async def build_snapshot() -> dict[str, Any]:
-    """`GET /api/admin/infra/snapshot` 的 data 体（契约定稿见 REPORT-TB3 §0.2）。"""
-    redis_part, mongo_part, event_part = (
+    """`GET /api/admin/infra/snapshot` 的 data 体（契约定稿见 REPORT-TB3 §0.2 + T05 gpu 分节）。"""
+    redis_part, mongo_part, event_part, gpu_part = (
         await collect_redis_snapshot(),
         await collect_mongo_snapshot(),
         await collect_learning_event_sample(),
+        await collect_gpu_snapshot(),
     )
     return {
         "generated_at": _iso(datetime.now()),
         "redis": redis_part,
         "mongo": mongo_part,
         "learning_event": event_part,
+        "gpu": gpu_part,
     }
