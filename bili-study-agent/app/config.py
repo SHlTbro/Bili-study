@@ -235,6 +235,14 @@ class Settings(BaseSettings):
     # 仅当生效模型名以 deepseek- 开头（DeepSeek 官方混合模型）时注入——DashScope/ark 等其他
     # 网关对未知字段可能 4xx，故按模型名前缀门控；流式路径不注入（保持 reasoning 流式语义）。
     LLM_THINKING_DISABLED: bool = True
+    # T04 AsyncLLMGateway 可选默认参数（全部带安全默认值，向后兼容存量配置）
+    LLM_GATEWAY_TIMEOUT_S: float = 60.0
+    LLM_GATEWAY_CONNECT_TIMEOUT_S: float = 10.0
+    LLM_GATEWAY_AUTH_DEAD_SECONDS: float = 300.0
+    LLM_GATEWAY_OPEN_SECONDS: float = 45.0
+    LLM_GATEWAY_FAILURE_THRESHOLD: int = 3
+    LLM_GATEWAY_RETRY_BACKOFF_S: float = 0.5
+    LLM_CROSS_TIER_FALLBACK_ENABLED: bool = True
 
     # ============================================================
     # Agent 循环（P2 增强）：LLM 意图决策 → 按需检索 → 生成
