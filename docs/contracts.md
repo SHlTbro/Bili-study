@@ -20,9 +20,14 @@
 
 - **VideoArtifact Publication Authority**: Only `READY` publications in MySQL participate in student retrieval and exercise generation.
 - **Vector Space Lock**: Milvus ingestion and retrieval must share the same 1024-dim `BGE-M3` encoder; silent fallback to synthetic vectors is forbidden.
-- **Prerequisite DAG (`deploy/migrations/003_kg_prereq.sql`, T11–T12)**: Purely additive MySQL 8 (`utf8mb4_0900_ai_ci`) authoritative tables keeping legacy tables untouched; Neo4j stores a pure-Cypher projection (`(:KnowledgePoint)-[:PREREQ]->(:KnowledgePoint)`) queried with bounded `1..4` hops and zero APOC procedures:
+- **Prerequisite DAG (`deploy/migrations/003_kg_prereq.sql`, T11–T12)**: Purely additive MySQL 8 (`utf8mb4_0900_ai_ci`) authoritative tables keeping legacy tables untouched; Neo4j stores a pure-Cypher projection (`(:KnowledgePoint {key: "{series_id}:{kp_code}", source: "kg_dag"})-[:PREREQUISITE {source: "kg_dag"}]->(:KnowledgePoint)`) queried with bounded `1..4` hops and zero APOC procedures:
   - `kg_knowledge_point` (`id`, `series_id` FK, `kp_code`, `name`, `aliases_json`, `primary_video_id` FK, `primary_start_ms`, `primary_end_ms`, `topo_level`, `created_at`, `updated_at`; unique `uk_kg_kp_series_code(series_id, kp_code)`)
   - `kg_prereq_edge` (`id`, `series_id` FK, `from_kp_code`, `to_kp_code`, `weight`, `llm_conf`, `temporal_bonus`, `teacher_verified`, `edge_status`, `created_at`, `updated_at`; unique `uk_kg_edge_series_pair(series_id, from_kp_code, to_kp_code)`)
+  - **Teacher Calibration & Upstream Query APIs (T12)**:
+    - `GET /api/admin/kg/series/{series_id}/graph` (`ADMIN`/`MANAGER`): returns `nodes`, `edges`, `stats`, `neo4j_status`, `neo4j_browser_url`.
+    - `POST /api/admin/kg/series/{series_id}/project` (`ADMIN`/`MANAGER`): idempotent pure-Cypher `UNWIND + MERGE` projection preserving `teacher_verified=true` edges.
+    - `POST /api/admin/kg/series/{series_id}/edges` / `PATCH /api/admin/kg/series/{series_id}/edges/{edge_id}` / `DELETE /api/admin/kg/series/{series_id}/edges/{edge_id}` (`ADMIN`/`MANAGER`): cycle-guarded teacher calibration; cycle conflicts fail closed with HTTP `409`, `"code": "40910"` (`KG_PREREQUISITE_CYCLE`), and `data: {"cycle_path": [...]}` even when `DEBUG=false`.
+    - `GET /api/kg/series/{series_id}/concepts/{kp_code}/upstream?max_hops=4`: read-only `1..4` hop upstream prerequisite subgraph (`source: "neo4j" | "mysql_fallback"`).
 - **Mastery & Spaced Repetition (T13)**: Isolated under `/api/review/mastery/*` so legacy `/api/courses/{id}/reviews` remains untouched.
 - **Bloom Exercise Companion Tables (`deploy/migrations/001_bloom_meta.sql`, `002_bloom_review_status.sql`, T08–T10)**: Purely additive MySQL 8 (`utf8mb4_0900_ai_ci`) tables keeping legacy `question` untouched:
   - `question_bloom_meta` (`question_id` PK/FK, `video_id` FK, `artifact_sha256`, `bloom_level`, `source_window_id`, `node_id`, `start_ms`, `end_ms`, `evidence_quote`, `distractor_misconceptions_json`, `critic_scores_json`, `blind_solver_passed`, `generator_model`, `review_status`, `reviewer_user_id`, `reviewed_at`)

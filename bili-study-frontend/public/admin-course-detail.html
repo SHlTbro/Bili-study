@@ -437,6 +437,25 @@ body.admin-html-page .gnav-foot a,body.admin-html-page .gnav-foot button{min-hei
   .vka-review article{padding:10px 0}.vka-time{font-family:ui-monospace,monospace;color:var(--primary-deep);white-space:nowrap}.vka-transcript{max-height:360px;overflow:auto}.vka-review pre{overflow:auto;background:var(--bg);padding:12px;border-radius:8px}.vka-review li{margin:8px 0}
   #vkDecisions{margin-top:14px}@media(max-width:640px){.vka{padding:12px}.vka-fields{grid-template-columns:1fr}.vka-head{flex-wrap:wrap}.vka-actions button{flex:1}.vka-review{padding:12px}}
 </style>
+<style id="kg-calibrate-style">
+  .kg-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+  .kg-tab-btn{min-height:44px;padding:8px 14px;border-radius:12px;border:1px solid var(--bg-input);background:var(--bg-raised);color:var(--text-strong);font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+  .kg-tab-btn.on{background:var(--clay-moss);border-color:transparent;box-shadow:var(--clay-shadow-light)}
+  .kg-neo4j-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-radius:12px;background:#FAFBFF;border:1px solid var(--bg-input);margin:10px 0 14px}
+  .kg-stats{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px}
+  .kg-alert{margin:10px 0;padding:12px 14px;border-radius:12px;background:var(--red-bg);color:var(--red-ink);border:1px solid var(--status-danger);font-size:13px;line-height:1.6}
+  .kg-alert code{display:inline-block;margin-top:4px;padding:2px 8px;border-radius:6px;background:rgba(255,255,255,.75);font-family:ui-monospace,Consolas,monospace;font-weight:700}
+  .kg-notice{margin:8px 0;padding:10px 12px;border-radius:10px;background:var(--ok-bg);color:var(--ok-ink);font-size:13px;font-weight:600}
+  .kg-add-form{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;padding:12px 14px;border-radius:12px;background:#FAFBFF;border:1px solid var(--bg-input);margin:12px 0}
+  .kg-add-form label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-muted);font-weight:600;min-width:180px;flex:1 1 180px}
+  .kg-add-form select{min-height:44px;border:1px solid var(--bg-input);border-radius:10px;padding:8px 10px;background:var(--bg-raised);color:var(--text-strong);font:inherit;font-size:13px}
+  .kg-lock-opt{flex:0 0 auto!important;min-width:auto!important;flex-direction:row!important;align-items:center!important;gap:8px!important;min-height:44px;color:var(--text-strong)!important;padding:0 6px}
+  .kg-lock-opt input{width:18px;height:18px}
+  .kg-node-chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 14px}
+  .kg-node-chip{border:1px solid var(--bg-input);background:var(--bg-raised);border-radius:10px;padding:7px 10px;font-size:12px;display:inline-flex;align-items:center;gap:6px}
+  .kg-cypher-hint{font-size:12px;color:var(--text-muted);margin-top:10px;word-break:break-all}
+  .kg-cypher-hint code{background:var(--muted-bg);padding:2px 6px;border-radius:6px;font-family:ui-monospace,Consolas,monospace}
+</style>
 </head>
 <body class="admin-html-page">
 <button class="gnav-toggle" id="gnavToggle" aria-label="打开导航" aria-expanded="false">菜单</button>
@@ -488,6 +507,12 @@ body.admin-html-page .gnav-foot a,body.admin-html-page .gnav-foot button{min-hei
       <button class="btn btn-ghost btn-mini" id="editSeriesBtn">编辑系列</button>
       <button class="btn btn-primary btn-mini" id="addCohortBtn"><svg class="ic"><use href="/assets/icons/icons.svg#ic-plus"/></svg> 新增班次</button>
     </div>
+  </div>
+
+  <div class="kg-tabs" id="detailTabs" style="display:none" role="tablist" aria-label="课程管理视图切换">
+    <button type="button" class="kg-tab-btn on" data-view="all" role="tab" aria-selected="true">全部管理面板</button>
+    <button type="button" class="kg-tab-btn" data-view="cohorts" role="tab" aria-selected="false">班次与课次管理</button>
+    <button type="button" class="kg-tab-btn" data-view="kg" role="tab" aria-selected="false">知识点先修图谱校准</button>
   </div>
 
   <!-- ========== 班次 DataTable（选中 ➝ 下方模块管理） ========== -->
@@ -598,6 +623,55 @@ body.admin-html-page .gnav-foot a,body.admin-html-page .gnav-foot button{min-hei
           <button class="btn btn-primary btn-mini" id="chAddBtn"><svg class="ic"><use href="/assets/icons/icons.svg#ic-plus"/></svg> 添加章节</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- ========== 先修图谱校准（T12：MySQL 权威 DAG + 纯 Cypher Neo4j 投影） ========== -->
+  <div class="card" id="kgCalibrateCard" style="display:none">
+    <div class="card-h">
+      <h3>知识点先修图谱校准 <span class="cnt" id="kgGraphCnt">加载中…</span></h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="btn btn-ghost btn-mini" id="kgRefreshBtn">刷新图谱</button>
+        <button type="button" class="btn btn-primary btn-mini" id="kgProjectBtn">同步投影至 Neo4j</button>
+        <a class="btn btn-ghost btn-mini" id="kgBrowserLink" href="http://192.168.85.101:7474" target="_blank" rel="noopener noreferrer">打开 Neo4j (:7474)</a>
+      </div>
+    </div>
+    <div class="card-b" style="padding-top:12px">
+      <div class="kg-neo4j-bar">
+        <div class="kg-stats" id="kgStatsWrap"></div>
+        <span id="kgNeo4jBadge"></span>
+      </div>
+      <div id="kgCycleAlert" class="kg-alert" role="alert" style="display:none"></div>
+      <div id="kgNotice" class="kg-notice" role="status" aria-live="polite" style="display:none"></div>
+
+      <div style="font-size:12px;font-weight:700;color:var(--muted);margin-top:6px">课程知识点（按拓扑层排序）</div>
+      <div id="kgNodeList" class="kg-node-chips"></div>
+
+      <div class="kg-add-form">
+        <label>前置知识点（from_kp）
+          <select id="kgFromSelect"><option value="">请先选择知识点</option></select>
+        </label>
+        <label>后继知识点（to_kp）
+          <select id="kgToSelect"><option value="">请先选择知识点</option></select>
+        </label>
+        <label class="kg-lock-opt">
+          <input type="checkbox" id="kgLockCheck" checked>
+          <span>锁定为教师校准边（teacher_verified）</span>
+        </label>
+        <button type="button" class="btn btn-primary btn-mini" id="kgAddEdgeBtn">新增先修边</button>
+      </div>
+
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr><th>先修依赖（前置 → 后继）</th><th>权重 / 置信度</th><th>状态与锁定</th><th style="text-align:right">校准操作</th></tr>
+          </thead>
+          <tbody id="kgEdgeBody">
+            <tr><td colspan="4" class="box-pad">加载先修边中…</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="kg-cypher-hint" id="kgCypherHint"></div>
     </div>
   </div>
 </div>
@@ -1120,7 +1194,189 @@ function confirmDel(msg,fn){
   $("cfOk").onclick=function(){fn().catch(function(e){alert("删除失败："+((e&&e.message)||""));}).then(function(){closeMdl("mdl-confirm");});};
 }
 
-loadSeries().then(loadCohorts);
+/* ── 先修图谱校准（T12：GET/POST/PATCH/DELETE + 409 成环闭合路径提示） ── */
+var KG={data:null,view:"all"};
+function fmtMs(ms){
+  var total=Math.max(0,Math.floor((Number(ms)||0)/1000));
+  var m=Math.floor(total/60),s=total%60;
+  return (m<10?"0":"")+m+":"+(s<10?"0":"")+s;
+}
+function hideKgFeedback(){
+  $("kgCycleAlert").style.display="none";$("kgCycleAlert").innerHTML="";
+  $("kgNotice").style.display="none";$("kgNotice").textContent="";
+}
+function showKgNotice(msg){
+  $("kgCycleAlert").style.display="none";
+  $("kgNotice").textContent=msg;$("kgNotice").style.display="";
+}
+function showKgError(err,prefix){
+  $("kgNotice").style.display="none";
+  var body=err&&err.body;
+  var cycle=body&&body.data&&Array.isArray(body.data.cycle_path)?body.data.cycle_path:null;
+  var msg=(body&&body.message)||(err&&err.message)||"操作失败";
+  var html='<b>'+esc((prefix||"校准失败")+"：")+esc(msg)+'</b>';
+  if(cycle&&cycle.length){
+    html+='<div style="margin-top:4px">拦截成环路径（HTTP 409 · 40910）：<br><code>'+esc(cycle.join(" → "))+'</code></div>';
+  }
+  $("kgCycleAlert").innerHTML=html;$("kgCycleAlert").style.display="";
+}
+function applyDetailView(mode){
+  KG.view=mode||"all";
+  document.querySelectorAll("#detailTabs [data-view]").forEach(function(btn){
+    var on=btn.getAttribute("data-view")===KG.view;
+    btn.classList.toggle("on",on);
+    btn.setAttribute("aria-selected",on?"true":"false");
+  });
+  var showCohorts=(KG.view==="all"||KG.view==="cohorts");
+  var showKg=(KG.view==="all"||KG.view==="kg");
+  if(S.series){
+    $("cohortCard").style.display=showCohorts?"":"none";
+    $("moduleCard").style.display=(showCohorts&&S.cohortId)?"":"none";
+    $("kgCalibrateCard").style.display=showKg?"":"none";
+  }
+}
+document.querySelectorAll("#detailTabs [data-view]").forEach(function(btn){
+  btn.onclick=function(){applyDetailView(btn.getAttribute("data-view"));};
+});
+function renderKgGraph(g){
+  KG.data=g;
+  $("detailTabs").style.display="";
+  $("kgCalibrateCard").style.display=(KG.view==="all"||KG.view==="kg")?"":"none";
+  var st=g.stats||{};
+  var nst=g.neo4j_status||{};
+  $("kgGraphCnt").textContent=(st.node_count||0)+" 节点 · "+(st.active_edge_count||0)+" 活跃边";
+  $("kgStatsWrap").innerHTML=badge("节点 "+(st.node_count||0),"badge-primary")
+    +badge("活跃边 "+(st.active_edge_count||0),"badge-on")
+    +badge("教师锁定 "+(st.locked_edge_count||0),"badge-warn")
+    +badge("修剪/拒绝 "+((st.pruned_edge_count||0)+(st.rejected_edge_count||0)),"badge-mut");
+  $("kgNeo4jBadge").innerHTML=nst.connected
+    ?badge("Neo4j 已投影 "+(nst.projected_nodes||0)+" 节点 / "+(nst.projected_edges||0)+" 边","badge-on")
+    :badge("Neo4j 不可用（MySQL 权威模式）","badge-red");
+  if(g.neo4j_browser_url)$("kgBrowserLink").href=g.neo4j_browser_url;
+  $("kgCypherHint").innerHTML=g.neo4j_cypher_hint
+    ?('Neo4j Browser (:7474) 可视化核验 Cypher：<code>'+esc(g.neo4j_cypher_hint)+'</code>')
+    :"";
+
+  var nodes=g.nodes||[];
+  var nodeMap={};
+  nodes.forEach(function(n){nodeMap[n.kp_code]=n;});
+  $("kgNodeList").innerHTML=nodes.length
+    ?nodes.map(function(n){
+      return '<span class="kg-node-chip"><span class="nb">'+esc(n.kp_code)+'</span>'
+        +'<b>'+esc(n.name)+'</b>'
+        +'<span class="badge badge-mut">L'+esc(n.topo_level)+'</span>'
+        +'<span class="nb">'+esc(fmtMs(n.primary_start_ms))+'</span></span>';
+    }).join("")
+    :'<div class="muted" style="font-size:12px">∅ 当前课程尚未抽取知识点 — 请先在课次视频面板完成 AI 学习资料编译。</div>';
+
+  var opts=nodes.map(function(n){
+    return '<option value="'+esc(n.kp_code)+'">'+esc(n.kp_code+" · "+n.name)+'</option>';
+  }).join("");
+  var prevFrom=$("kgFromSelect").value,prevTo=$("kgToSelect").value;
+  $("kgFromSelect").innerHTML=nodes.length?opts:'<option value="">暂无知识点</option>';
+  $("kgToSelect").innerHTML=nodes.length?opts:'<option value="">暂无知识点</option>';
+  if(prevFrom&&nodeMap[prevFrom])$("kgFromSelect").value=prevFrom;
+  if(prevTo&&nodeMap[prevTo])$("kgToSelect").value=prevTo;
+  else if(nodes.length>1)$("kgToSelect").value=nodes[1].kp_code;
+
+  var edges=g.edges||[];
+  var body=$("kgEdgeBody");
+  if(!edges.length){
+    body.innerHTML='<tr><td colspan="4" class="box-pad">∅ 暂无先修边 — 可在上方选择两个知识点新增锁定边。</td></tr>';
+    return;
+  }
+  var stBadge={active:["active 活跃","badge-on"],pruned_cycle:["pruned_cycle 已消环","badge-mut"],redundant_transitive:["redundant_transitive 冗余传递","badge-mut"],teacher_rejected:["teacher_rejected 已拒绝","badge-red"]};
+  body.innerHTML=edges.map(function(e){
+    var fn=nodeMap[e.from_kp_code]?nodeMap[e.from_kp_code].name:e.from_kp_code;
+    var tn=nodeMap[e.to_kp_code]?nodeMap[e.to_kp_code].name:e.to_kp_code;
+    var sb=stBadge[e.edge_status]||[e.edge_status,"badge-mut"];
+    return '<tr class="row-hover">'
+      +'<td><span class="nb">'+esc(e.from_kp_code)+'</span> <b>'+esc(fn)+'</b> → <span class="nb">'+esc(e.to_kp_code)+'</span> <b>'+esc(tn)+'</b></td>'
+      +'<td class="nb">w='+esc(e.weight)+' · conf='+esc(e.llm_conf)+'</td>'
+      +'<td>'+badge(sb[0],sb[1])+' '+(e.teacher_verified?badge("teacher_verified 已锁定","badge-warn"):badge("自动边","badge-mut"))+'</td>'
+      +'<td class="cell-actions" style="justify-content:flex-end;flex-wrap:wrap">'
+      +'<button type="button" class="btn btn-ghost btn-mini" data-kglock="'+e.id+'" data-locked="'+(e.teacher_verified?"1":"0")+'">'+(e.teacher_verified?"解锁":"锁定")+'</button>'
+      +'<button type="button" class="btn btn-ghost btn-mini" data-kgrev="'+e.id+'">反转</button>'
+      +(e.edge_status!=="teacher_rejected"
+        ?'<button type="button" class="btn btn-ghost btn-mini" data-kgrej="'+e.id+'">拒绝</button>'
+        :'<button type="button" class="btn btn-ghost btn-mini" data-kgact="'+e.id+'">恢复</button>')
+      +'<button type="button" class="btn btn-danger btn-mini" data-kgdel="'+e.id+'">删除</button>'
+      +'</td></tr>';
+  }).join("");
+
+  body.querySelectorAll("[data-kglock]").forEach(function(b){
+    b.onclick=function(){
+      var eid=b.getAttribute("data-kglock");
+      var locked=b.getAttribute("data-locked")==="1";
+      patchKgEdge(eid,{teacher_verified:!locked},locked?"已解锁先修边":"已锁定先修边（teacher_verified=true）");
+    };
+  });
+  body.querySelectorAll("[data-kgrev]").forEach(function(b){
+    b.onclick=function(){patchKgEdge(b.getAttribute("data-kgrev"),{reverse:true},"已反转先修边方向并同步 Neo4j");};
+  });
+  body.querySelectorAll("[data-kgrej]").forEach(function(b){
+    b.onclick=function(){patchKgEdge(b.getAttribute("data-kgrej"),{edge_status:"teacher_rejected",teacher_verified:false},"已标为 teacher_rejected 并从 Neo4j 移除");};
+  });
+  body.querySelectorAll("[data-kgact]").forEach(function(b){
+    b.onclick=function(){patchKgEdge(b.getAttribute("data-kgact"),{edge_status:"active",teacher_verified:true},"已重新激活并锁定先修边");};
+  });
+  body.querySelectorAll("[data-kgdel]").forEach(function(b){
+    b.onclick=function(){
+      var eid=b.getAttribute("data-kgdel");
+      confirmDel("确认删除该先修边并同步清理 Neo4j 关系？",function(){
+        hideKgFeedback();
+        return EAPI.del("/api/admin/kg/series/"+S.id+"/edges/"+eid).then(function(){
+          return loadKgGraph().then(function(){showKgNotice("已删除先修边并同步清理 Neo4j");});
+        });
+      });
+    };
+  });
+}
+function loadKgGraph(){
+  if(!S.id)return Promise.resolve();
+  return EAPI.get("/api/admin/kg/series/"+S.id+"/graph").then(function(g){
+    renderKgGraph(g);
+  }).catch(function(e){
+    $("kgCalibrateCard").style.display="";
+    $("kgEdgeBody").innerHTML='<tr><td colspan="4" class="box-pad">⚠ 图谱加载失败：'+esc((e&&e.message)||"")+'</td></tr>';
+  });
+}
+function patchKgEdge(edgeId,payload,okMsg){
+  hideKgFeedback();
+  return EAPI.patch("/api/admin/kg/series/"+S.id+"/edges/"+edgeId,payload).then(function(){
+    return loadKgGraph().then(function(){showKgNotice(okMsg||"先修边已更新");});
+  }).catch(function(err){showKgError(err,"更新先修边被拦截");});
+}
+$("kgRefreshBtn").onclick=function(){hideKgFeedback();loadKgGraph();};
+$("kgProjectBtn").onclick=function(){
+  if(!S.id)return;
+  var btn=$("kgProjectBtn");btn.disabled=true;hideKgFeedback();
+  EAPI.post("/api/admin/kg/series/"+S.id+"/project",{}).then(function(res){
+    return loadKgGraph().then(function(){
+      showKgNotice("纯 Cypher 投影完成：status="+res.neo4j_status+" · "+res.node_count+" 节点 / "+res.edge_count+" 边（锁定 "+res.locked_edge_count+"）");
+    });
+  }).catch(function(err){showKgError(err,"Neo4j 投影失败");})
+    .then(function(){btn.disabled=false;});
+};
+$("kgAddEdgeBtn").onclick=function(){
+  if(!S.id)return;
+  var fromCode=$("kgFromSelect").value,toCode=$("kgToSelect").value;
+  if(!fromCode||!toCode){showKgError({message:"请先选择起点与终点知识点"},"参数校验");return;}
+  var btn=$("kgAddEdgeBtn");btn.disabled=true;hideKgFeedback();
+  EAPI.post("/api/admin/kg/series/"+S.id+"/edges",{
+    from_kp_code:fromCode,
+    to_kp_code:toCode,
+    teacher_verified:$("kgLockCheck").checked
+  }).then(function(res){
+    var syncTxt=res&&res.neo4j_synced?"并已同步至 Neo4j":"（Neo4j 暂未同步）";
+    return loadKgGraph().then(function(){
+      showKgNotice("已新增先修边 "+fromCode+" → "+toCode+" "+syncTxt);
+    });
+  }).catch(function(err){showKgError(err,"新增先修边失败");})
+    .then(function(){btn.disabled=false;});
+};
+
+loadSeries().then(function(){return Promise.all([loadCohorts(),loadKgGraph()]);});
 };
 </script>
 </body>
