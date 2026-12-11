@@ -481,3 +481,137 @@ class TestBlindSolverShortcutSlice3:
         assert outcome.status == "accepted"
         assert len(solver.requests) == 1
         assert solver.requests[0].material is not None
+
+
+class TestBoundedVerificationLoopSlice4:
+    @pytest.mark.asyncio
+    async def test_two_repairs_plus_one_window_switch_then_eliminated_after_4_attempts(self) -> None:
+        artifact = _make_artifact(single_window=False)
+        windows = extract_source_windows(artifact)
+        slot = BloomSlot(slot_index=3, bloom_level=BloomLevel.ANALYZE, suggested_window_id=0)
+        correct_text = "利用链式法则将输出层误差逐层回传"
+
+        class _AlwaysFailCritic:
+            async def critique(
+                self,
+                question: GroundedBloomQuestion,
+                window: SourceWindow,
+            ) -> CriticVerdict:
+                return CriticVerdict(
+                    faithfulness=3,
+                    uniqueness=5,
+                    bloom_alignment=5,
+                    predicted_bloom=BloomLevel.ANALYZE,
+                    fix_instructions=["请收窄干扰项D"],
+                    model_claimed_pass=True,
+                )
+
+        class _NeutralShortcutSolver:
+            async def solve(self, req: SolverRequest) -> SolverAnswer:
+                if req.material is not None:
+                    for opt in req.options:
+                        if opt.content == correct_text:
+                            return SolverAnswer(predicted_label=opt.label, confidence=0.9, cue="材料匹配")
+                return SolverAnswer(predicted_label="A", confidence=0.25, cue="无材料")
+
+        generator = _FixedGenerator(bloom_level=BloomLevel.ANALYZE, answer="B", correct_text=correct_text)
+        outcome = await verify_question_slot(
+            slot,
+            windows=windows,
+            artifact=artifact,
+            generator=generator,
+            solver=_NeutralShortcutSolver(),
+            critic=_AlwaysFailCritic(),
+            rng=random.Random(99),
+        )
+
+        assert outcome.status == "eliminated"
+        assert outcome.question is None
+        assert len(outcome.attempts) == 4
+        assert len(generator.requests) == 4
+        assert [a.attempt_no for a in outcome.attempts] == [1, 2, 3, 4]
+        assert [a.decision for a in outcome.attempts] == [
+            AttemptDecision.REPAIRED,
+            AttemptDecision.REPAIRED,
+            AttemptDecision.REPAIRED,
+            AttemptDecision.REJECTED,
+        ]
+        assert [a.action.value for a in outcome.attempts] == [
+            "initial",
+            "repair",
+            "repair",
+            "window_switch",
+        ]
+        assert outcome.attempts[3].source_window_id != outcome.attempts[0].source_window_id
+        assert "请收窄干扰项D" in generator.requests[1].feedback
+        assert generator.requests[3].previous is None
+        assert generator.requests[3].feedback == ()
+
+    @pytest.mark.asyncio
+    async def test_single_window_eliminates_after_3_attempts_without_switch(self) -> None:
+        artifact = _make_artifact(single_window=True)
+        windows = extract_source_windows(artifact)
+        slot = BloomSlot(slot_index=0, bloom_level=BloomLevel.UNDERSTAND, suggested_window_id=0)
+        correct_text = "利用链式法则将输出层误差逐层回传"
+
+        class _LowFaithCritic:
+            async def critique(
+                self,
+                question: GroundedBloomQuestion,
+                window: SourceWindow,
+            ) -> CriticVerdict:
+                return CriticVerdict(
+                    faithfulness=2,
+                    uniqueness=5,
+                    bloom_alignment=5,
+                    predicted_bloom=BloomLevel.UNDERSTAND,
+                    fix_instructions=["补充窗口原文依据"],
+                )
+
+        generator = _FixedGenerator(bloom_level=BloomLevel.UNDERSTAND, answer="B", correct_text=correct_text)
+        outcome = await verify_question_slot(
+            slot,
+            windows=windows,
+            artifact=artifact,
+            generator=generator,
+            solver=_SmartSolver(correct_text, confidence=0.9),
+            critic=_LowFaithCritic(),
+            rng=random.Random(12),
+        )
+        assert outcome.status == "eliminated"
+        assert len(outcome.attempts) == 3
+        assert [a.decision for a in outcome.attempts] == [
+            AttemptDecision.REPAIRED,
+            AttemptDecision.REPAIRED,
+            AttemptDecision.REJECTED,
+        ]
+
+    @pytest.mark.asyncio
+    async def test_generator_exceptions_count_against_bounded_budget_and_terminate(self) -> None:
+        artifact = _make_artifact(single_window=False)
+        windows = extract_source_windows(artifact)
+        slot = BloomSlot(slot_index=0, bloom_level=BloomLevel.REMEMBER, suggested_window_id=0)
+
+        class _ExplodingGenerator:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            async def generate(self, req: GenerationRequest) -> DraftBloomQuestion:
+                self.calls += 1
+                raise RuntimeError("upstream LLM timeout")
+
+        generator = _ExplodingGenerator()
+        outcome = await verify_question_slot(
+            slot,
+            windows=windows,
+            artifact=artifact,
+            generator=generator,
+            solver=_SmartSolver("unused"),
+            critic=_AlwaysPassCritic(BloomLevel.REMEMBER),
+            rng=random.Random(3),
+        )
+        assert outcome.status == "eliminated"
+        assert generator.calls == 4
+        assert len(outcome.attempts) == 4
+        assert all(a.reject_stage == "generation" for a in outcome.attempts)
+        assert outcome.attempts[-1].decision == AttemptDecision.REJECTED
