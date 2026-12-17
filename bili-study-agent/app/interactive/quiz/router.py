@@ -6,6 +6,18 @@ from uuid import UUID
 from app.auth.dependencies import CurrentUser, get_current_user
 from fastapi import APIRouter, Depends, Query
 
+from app.domains.video_learning import diagnosis as bloom_diagnosis
+from app.domains.video_learning.bloom_schemas import BloomLevel
+from app.domains.video_learning.diagnosis import (
+    BloomAttemptDiagnosisResponse,
+    BloomAttemptRequest,
+    BloomQuestionListResponse,
+    VariantAgents,
+    VariantAttemptRequest,
+    VariantAttemptResponse,
+    VariantResponse,
+    get_variant_agents,
+)
 from app.interactive.quiz import service
 from app.interactive.quiz.schemas import (
     Question, SubmitAnswer, SubmitResult, WrongBookList,
@@ -92,3 +104,46 @@ async def quiz_question_detail_by_id(question_id: int,
         from app.common.exceptions import AppException as BizError
         raise BizError(404005, f"未找到已发布且具备 KP 关联的题目 id={question_id}")
     return q
+
+
+@router.get("/bloom/questions", response_model=BloomQuestionListResponse, summary="查询当前学生可练的已发布 V2 布鲁姆视频题")
+async def bloom_questions(
+    current_user: CurrentUser = Depends(get_current_user),
+    bloom_level: BloomLevel | None = Query(default=None),
+    video_id: int | None = Query(default=None, gt=0),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> BloomQuestionListResponse:
+    return await bloom_diagnosis.list_bloom_questions(
+        current_user.user_id,
+        bloom_level=bloom_level,
+        video_id=video_id,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.post("/bloom/attempts", response_model=BloomAttemptDiagnosisResponse, summary="提交 V2 布鲁姆题作答并执行 O(1) 实时错因归因")
+async def bloom_attempt_submit(
+    payload: BloomAttemptRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> BloomAttemptDiagnosisResponse:
+    return await bloom_diagnosis.submit_bloom_attempt(current_user.user_id, payload)
+
+
+@router.post("/diagnosis/{diagnosis_id}/variant", response_model=VariantResponse, summary="获取复用池变式题或生成同构变式题（带优雅降级）")
+async def diagnosis_variant(
+    diagnosis_id: int,
+    current_user: CurrentUser = Depends(get_current_user),
+    agents: VariantAgents = Depends(get_variant_agents),
+) -> VariantResponse:
+    return await bloom_diagnosis.get_or_create_variant(current_user.user_id, diagnosis_id, agents)
+
+
+@router.post("/variants/{variant_id}/attempts", response_model=VariantAttemptResponse, summary="提交变式巩固题作答并判分")
+async def variant_attempt_submit(
+    variant_id: int,
+    payload: VariantAttemptRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> VariantAttemptResponse:
+    return await bloom_diagnosis.submit_variant_attempt(current_user.user_id, variant_id, payload)
