@@ -395,6 +395,39 @@ a.session{text-decoration:none}
 </style>
 <link rel="stylesheet" href="/video-learning.css">
 <link rel="stylesheet" href="/video-mindmap.css">
+<style>
+/* ===== T07 右侧可折叠本课答疑抽屉（黏土风，不破坏原播放器与布局）===== */
+.tutor-fab{position:fixed;right:18px;bottom:82px;z-index:45;display:inline-flex;align-items:center;gap:6px;padding:10px 16px;border:0;border-radius:999px;background:var(--clay-lavender);color:var(--text-strong);font-size:13px;font-weight:800;box-shadow:var(--clay-shadow-raised);transition:transform .15s ease}
+.tutor-fab:hover{transform:translateY(-2px)}
+.tutor-drawer{position:fixed;top:0;right:0;bottom:0;width:min(420px,94vw);z-index:60;display:flex;flex-direction:column;background:var(--bg-raised);border-left:2px solid var(--line);box-shadow:-12px 0 32px rgba(46,42,63,.16);transform:translateX(102%);transition:transform .22s ease;color:var(--text-strong)}
+.tutor-drawer.open{transform:translateX(0)}
+.tutor-head{display:flex;align-items:center;gap:8px;padding:14px 16px;border-bottom:1px solid var(--line);background:var(--candy-purple-soft)}
+.tutor-head-title{font-size:15px;font-weight:800;margin-right:auto;display:flex;align-items:center;gap:6px}
+.tutor-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:800;background:var(--bg-raised);border:1px solid var(--line);color:var(--text-strong)}
+.tutor-badge.socratic{background:var(--candy-orange-soft);color:var(--candy-orange-deep);border-color:rgba(214,82,70,.3)}
+.tutor-close{width:32px;height:32px;border:0;border-radius:10px;background:var(--bg-input);color:var(--text-strong);font-size:18px;font-weight:800;line-height:1}
+.tutor-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--bg-raised)}
+.tutor-mode-group{display:inline-flex;padding:3px;border-radius:12px;background:var(--bg-input);gap:4px}
+.tutor-mode-btn{border:0;border-radius:9px;padding:6px 11px;font-size:12px;font-weight:700;background:transparent;color:var(--text-muted)}
+.tutor-mode-btn.active{background:var(--bg-raised);color:var(--text-strong);box-shadow:var(--clay-shadow-light)}
+.tutor-reveal-btn{margin-left:auto;border:1px solid rgba(214,82,70,.35);border-radius:999px;padding:5px 11px;font-size:12px;font-weight:700;background:var(--candy-orange-soft);color:var(--candy-orange-deep)}
+.tutor-reveal-btn[hidden]{display:none}
+.tutor-msgs{flex:1 1 auto;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:12px;background:var(--candy-bg)}
+.tutor-msg{max-width:92%;padding:10px 13px;border-radius:16px;font-size:13.5px;line-height:1.6;word-break:break-word;white-space:pre-wrap}
+.tutor-msg.user{align-self:flex-end;background:var(--clay-lavender);color:var(--text-strong);box-shadow:var(--clay-shadow-light)}
+.tutor-msg.ai{align-self:flex-start;background:var(--bg-raised);border:1px solid var(--line);box-shadow:var(--clay-shadow-light)}
+.tutor-msg.sys{align-self:center;max-width:100%;font-size:12px;color:var(--text-muted);background:var(--bg-input);padding:6px 12px;border-radius:10px}
+.tutor-cits{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
+.tutor-cit-chip{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;border:1px solid var(--border-chip);background:var(--candy-green-soft);color:var(--candy-green-deep);font-size:12px;font-weight:700}
+.tutor-cit-chip:hover{background:var(--clay-mint);color:var(--text-strong)}
+.tutor-meta-line{margin-top:6px;font-size:11px;color:var(--text-muted)}
+.tutor-status-bar{padding:4px 14px;font-size:11.5px;color:var(--candy-green-deep);background:var(--candy-green-soft);border-top:1px solid var(--line)}
+.tutor-status-bar[hidden]{display:none}
+.tutor-form{display:flex;gap:8px;padding:12px 14px;border-top:1px solid var(--line);background:var(--bg-raised)}
+.tutor-input{flex:1 1 auto;min-width:0;padding:10px 12px;border:1.5px solid var(--line);border-radius:12px;background:var(--bg-input);color:var(--text-strong);font-size:13.5px}
+.tutor-send{padding:0 16px;border:0;border-radius:12px;background:var(--cta-coral);color:var(--cta-text);font-size:13px;font-weight:800;box-shadow:var(--clay-shadow-light)}
+.tutor-send:disabled{opacity:.55;cursor:not-allowed}
+</style>
 </head>
 <body>
 <button class="gnav-toggle" id="gnavToggle" aria-label="打开导航" aria-expanded="false">菜单</button>
@@ -535,6 +568,7 @@ a.session{text-decoration:none}
       </span>
     </a>
     <span class="chat-context-status" id="courseChatStatus" role="status" aria-live="polite"></span>
+  <button type="button" class="btn btn-primary" id="openTutorDrawerBtn" aria-controls="tutorDrawer" aria-expanded="false">💬 本课答疑抽屉</button>
   <a class="btn btn-ghost" id="coursePracticeLink" href="practice.html"><svg class="ic" aria-hidden="true"><use href="/assets/icons/icons.svg#ic-bookmark-simple"></use></svg> 本课练习</a></div>
 </div>
 
@@ -1064,6 +1098,363 @@ a.session{text-decoration:none}
     return;
   }
   renderCohortPicker();
+})();
+</script>
+<!-- ===== T07 右侧可折叠本课答疑抽屉（流式 SSE + 苏格拉底防泄题 + 一键跳播）===== -->
+<button type="button" class="tutor-fab" id="tutorFabBtn" aria-controls="tutorDrawer" aria-expanded="false">🤖 本课答疑</button>
+<aside class="tutor-drawer" id="tutorDrawer" aria-label="本课 AI 答疑抽屉" aria-hidden="true">
+  <header class="tutor-head">
+    <div class="tutor-head-title">🤖 本课 AI 答疑</div>
+    <span class="tutor-badge" id="tutorTierBadge" hidden>L1</span>
+    <span class="tutor-badge socratic" id="tutorHintBadge" hidden>L1 启发</span>
+    <button type="button" class="tutor-close" id="tutorCloseBtn" aria-label="收起答疑抽屉">×</button>
+  </header>
+  <div class="tutor-controls">
+    <div class="tutor-mode-group" role="group" aria-label="答疑模式切换">
+      <button type="button" class="tutor-mode-btn active" id="tutorModeStandard" data-mode="standard">直接解答</button>
+      <button type="button" class="tutor-mode-btn" id="tutorModeSocratic" data-mode="socratic">苏格拉底引导</button>
+    </div>
+    <button type="button" class="tutor-reveal-btn" id="tutorRevealBtn" hidden>查看完整解析</button>
+  </div>
+  <div class="tutor-msgs" id="tutorMessages" role="log" aria-live="polite">
+    <div class="tutor-msg sys">正在同步当前课次学习上下文…</div>
+  </div>
+  <div class="tutor-status-bar" id="tutorStatusBar" hidden></div>
+  <form class="tutor-form" id="tutorForm">
+    <input class="tutor-input" id="tutorInput" type="text" placeholder="输入关于本节视频的问题…" maxlength="600" autocomplete="off" />
+    <button class="tutor-send" id="tutorSendBtn" type="submit">发送</button>
+  </form>
+</aside>
+
+<script>
+/* T07：learning.html 右侧可折叠本课答疑抽屉（复用 POST /api/study/contexts + POST /api/chat/stream SSE + seek(start_seconds)） */
+(function () {
+  if (!window.EAPI) return;
+  var E = window.EAPI;
+  var drawer = document.getElementById("tutorDrawer");
+  var fabBtn = document.getElementById("tutorFabBtn");
+  var toolbarBtn = document.getElementById("openTutorDrawerBtn");
+  var closeBtn = document.getElementById("tutorCloseBtn");
+  var modeStdBtn = document.getElementById("tutorModeStandard");
+  var modeSocBtn = document.getElementById("tutorModeSocratic");
+  var revealBtn = document.getElementById("tutorRevealBtn");
+  var tierBadge = document.getElementById("tutorTierBadge");
+  var hintBadge = document.getElementById("tutorHintBadge");
+  var msgBox = document.getElementById("tutorMessages");
+  var statusBar = document.getElementById("tutorStatusBar");
+  var form = document.getElementById("tutorForm");
+  var input = document.getElementById("tutorInput");
+  var sendBtn = document.getElementById("tutorSendBtn");
+  if (!drawer || !msgBox || !form || !input) return;
+
+  var st = {
+    open: false,
+    session_id: 0,
+    study_context_id: null,
+    mode: "standard",
+    hint_level: null,
+    question_id: "default",
+    last_query: "",
+    streaming: false,
+    abortCtrl: null
+  };
+
+  function fmtTime(sec) {
+    var s = Math.max(0, Math.floor(Number(sec) || 0));
+    var m = Math.floor(s / 60);
+    var r = s % 60;
+    return (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r;
+  }
+
+  function setStatus(text) {
+    if (!statusBar) return;
+    if (!text) { statusBar.hidden = true; statusBar.textContent = ""; return; }
+    statusBar.hidden = false;
+    statusBar.textContent = text;
+  }
+
+  function syncBadges(tier, cacheHit, hintLvl) {
+    if (tierBadge) {
+      if (tier) {
+        tierBadge.hidden = false;
+        tierBadge.textContent = cacheHit ? (tier + " · 缓存") : tier;
+      } else {
+        tierBadge.hidden = true;
+      }
+    }
+    if (hintBadge) {
+      if (st.mode === "socratic" && hintLvl) {
+        var labels = { 1: "L1 启发", 2: "L2 提示", 3: "L3 完整解析" };
+        hintBadge.hidden = false;
+        hintBadge.textContent = labels[hintLvl] || ("L" + hintLvl);
+      } else {
+        hintBadge.hidden = true;
+      }
+    }
+    if (revealBtn) {
+      revealBtn.hidden = !(st.mode === "socratic" && (!hintLvl || hintLvl < 3));
+    }
+  }
+
+  function setOpen(nextOpen) {
+    st.open = !!nextOpen;
+    drawer.classList.toggle("open", st.open);
+    drawer.setAttribute("aria-hidden", st.open ? "false" : "true");
+    if (fabBtn) fabBtn.setAttribute("aria-expanded", st.open ? "true" : "false");
+    if (toolbarBtn) toolbarBtn.setAttribute("aria-expanded", st.open ? "true" : "false");
+    if (st.open && input) setTimeout(function () { input.focus(); }, 120);
+  }
+
+  function setMode(nextMode) {
+    st.mode = nextMode === "socratic" ? "socratic" : "standard";
+    if (modeStdBtn) modeStdBtn.classList.toggle("active", st.mode === "standard");
+    if (modeSocBtn) modeSocBtn.classList.toggle("active", st.mode === "socratic");
+    if (st.mode === "socratic") {
+      st.question_id = "s" + (st.session_id || 0) + "-q-" + Date.now();
+      st.hint_level = null;
+    } else {
+      st.hint_level = null;
+    }
+    syncBadges(null, false, st.hint_level);
+  }
+
+  function seekPlayer(seconds) {
+    var sec = Math.max(0, Number(seconds) || 0);
+    var vdo = document.querySelector(".video-stage video.real-video");
+    if (!vdo) {
+      setStatus("当前课次暂无可播视频播放器");
+      return false;
+    }
+    try {
+      var applySeek = function () {
+        vdo.currentTime = sec;
+        var p = vdo.play();
+        if (p && typeof p.catch === "function") p.catch(function () {});
+      };
+      if (vdo.readyState === 0) {
+        vdo.addEventListener("loadedmetadata", applySeek, { once: true });
+      } else {
+        applySeek();
+      }
+      if (typeof vdo.scrollIntoView === "function") vdo.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      setStatus("已跳播至 " + fmtTime(sec));
+      return true;
+    } catch (err) {
+      setStatus("跳播失败：" + ((err && err.message) || "请先点击视频播放"));
+      return false;
+    }
+  }
+
+  function resetForSession(sid) {
+    if (st.abortCtrl) { try { st.abortCtrl.abort(); } catch (ignore) {} st.abortCtrl = null; }
+    st.streaming = false;
+    st.session_id = Number(sid) || 0;
+    st.study_context_id = null;
+    st.hint_level = null;
+    st.last_query = "";
+    st.question_id = "s" + st.session_id + "-q-" + Date.now();
+    if (sendBtn) sendBtn.disabled = false;
+    syncBadges(null, false, null);
+    setStatus("");
+    msgBox.innerHTML = "";
+    var welcome = document.createElement("div");
+    welcome.className = "tutor-msg sys";
+    welcome.textContent = "已绑定当前课次（ID " + st.session_id + "）。可直接提问或切换「苏格拉底引导」，点击引用时间戳即可一键跳播。";
+    msgBox.appendChild(welcome);
+  }
+
+  function ensureStudyContext() {
+    if (st.study_context_id) return Promise.resolve(st.study_context_id);
+    if (!st.session_id) return Promise.reject(new Error("当前课次尚未加载完成"));
+    return E.post("/api/study/contexts", { session_id: st.session_id }).then(function (ctx) {
+      if (!ctx || !ctx.study_context_id) throw new Error("学习上下文签发失败");
+      st.study_context_id = ctx.study_context_id;
+      return st.study_context_id;
+    });
+  }
+
+  function appendMsg(roleClass, text) {
+    var el = document.createElement("div");
+    el.className = "tutor-msg " + roleClass;
+    el.textContent = text;
+    msgBox.appendChild(el);
+    msgBox.scrollTop = msgBox.scrollHeight;
+    return el;
+  }
+
+  function renderCitations(container, citations) {
+    if (!Array.isArray(citations) || !citations.length) return;
+    var old = container.querySelector(".tutor-cits");
+    if (old) old.remove();
+    var wrap = document.createElement("div");
+    wrap.className = "tutor-cits";
+    citations.forEach(function (cit) {
+      if (!cit || typeof cit !== "object") return;
+      var startSec = cit.start_seconds != null ? Number(cit.start_seconds)
+        : (cit.start_ms != null ? Number(cit.start_ms) / 1000 : null);
+      var chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "tutor-cit-chip";
+      chip.setAttribute("data-start-seconds", startSec != null ? String(startSec) : "0");
+      var eid = cit.evidence_id ? ("[" + cit.evidence_id + "] ") : "";
+      var tsLabel = startSec != null ? ("▶ " + fmtTime(startSec)) : "证据";
+      var title = cit.title ? (" · " + String(cit.title).slice(0, 14)) : "";
+      chip.textContent = eid + tsLabel + title;
+      chip.title = cit.quote || "";
+      chip.addEventListener("click", function () {
+        if (startSec != null) seekPlayer(startSec);
+      });
+      wrap.appendChild(chip);
+    });
+    if (wrap.childNodes.length) {
+      container.appendChild(wrap);
+      msgBox.scrollTop = msgBox.scrollHeight;
+    }
+  }
+
+  function sendQuery(queryText, opts) {
+    var q = String(queryText || "").trim();
+    if (!q || st.streaming) return;
+    var reveal = !!(opts && opts.reveal_answer);
+    st.streaming = true;
+    st.last_query = q;
+    if (sendBtn) sendBtn.disabled = true;
+    setStatus("正在检索本课证据并生成回答…");
+
+    appendMsg("user", reveal ? (q + "（查看完整解析）") : q);
+    var aiEl = appendMsg("ai", "");
+    var bodySpan = document.createElement("div");
+    bodySpan.className = "tutor-ai-body";
+    bodySpan.textContent = "思考中…";
+    aiEl.appendChild(bodySpan);
+
+    ensureStudyContext().then(function (ctxId) {
+      var ctrl = new AbortController();
+      st.abortCtrl = ctrl;
+      return fetch(E.BASE + "/api/chat/stream", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer " + E.store.getToken()
+        },
+        body: JSON.stringify({
+          query: q,
+          study_context_id: ctxId,
+          study_context: { session_id: st.session_id },
+          tutor_mode: st.mode,
+          question_id: st.question_id,
+          reveal_answer: reveal,
+          stream: true,
+          final_max_k: 6
+        }),
+        signal: ctrl.signal
+      });
+    }).then(function (resp) {
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      var reader = resp.body.getReader();
+      var dec = new TextDecoder();
+      var buf = "";
+      var evt = "";
+      var acc = "";
+      var latestCits = [];
+
+      function pump() {
+        return reader.read().then(function (r) {
+          if (r.done) return;
+          buf += dec.decode(r.value, { stream: true });
+          var lines = buf.split("\n");
+          buf = lines.pop();
+          lines.forEach(function (rawLine) {
+            var line = rawLine.trim();
+            if (!line) return;
+            if (line.indexOf("event:") === 0) { evt = line.slice(6).trim(); return; }
+            if (line.indexOf("data:") !== 0) return;
+            var payload = line.slice(5).trim();
+            try {
+              var j = JSON.parse(payload);
+              if (evt === "start") {
+                if (j.hint_level) st.hint_level = j.hint_level;
+                syncBadges(j.route_tier, !!j.cache_hit, st.hint_level);
+              } else if (evt === "retrieval") {
+                if (Array.isArray(j.citations) && j.citations.length) {
+                  latestCits = j.citations;
+                  renderCitations(aiEl, latestCits);
+                }
+                syncBadges(j.route_tier, !!j.cache_hit, j.hint_level || st.hint_level);
+              } else if (evt === "token") {
+                if (j.delta) {
+                  acc += j.delta;
+                  bodySpan.textContent = acc;
+                  msgBox.scrollTop = msgBox.scrollHeight;
+                }
+              } else if (evt === "done") {
+                var d = (j && j.data) || {};
+                if (d.hint_level) st.hint_level = d.hint_level;
+                syncBadges(d.route_tier, !!d.cache_hit, st.hint_level);
+                if (Array.isArray(d.citations) && d.citations.length) {
+                  latestCits = d.citations;
+                  renderCitations(aiEl, latestCits);
+                }
+                if (!acc) bodySpan.textContent = "（本轮未返回文本内容）";
+                var meta = document.createElement("div");
+                meta.className = "tutor-meta-line";
+                var parts = [];
+                if (d.route_tier) parts.push("路由 " + d.route_tier);
+                if (d.latency_ms != null) parts.push(d.latency_ms + "ms");
+                if (d.ungrounded_stripped) parts.push("已剥离伪引用 " + d.ungrounded_stripped);
+                if (d.degraded_reason) parts.push("降级：" + d.degraded_reason);
+                meta.textContent = parts.join(" · ");
+                if (parts.length) aiEl.appendChild(meta);
+                setStatus("回答完成");
+              } else if (evt === "error") {
+                bodySpan.textContent = (acc ? (acc + "\n\n") : "") + "回答中断：" + (j.message || "未知错误");
+                setStatus("请求异常");
+              }
+            } catch (ignore) {}
+          });
+          return pump();
+        });
+      }
+      return pump();
+    }).catch(function (err) {
+      if (err && err.name === "AbortError") return;
+      bodySpan.textContent = "答疑请求失败：" + ((err && err.message) || "请稍后重试");
+      setStatus("答疑连接失败");
+    }).finally(function () {
+      st.streaming = false;
+      st.abortCtrl = null;
+      if (sendBtn) sendBtn.disabled = false;
+    });
+  }
+
+  if (fabBtn) fabBtn.addEventListener("click", function () { setOpen(!st.open); });
+  if (toolbarBtn) toolbarBtn.addEventListener("click", function () { setOpen(!st.open); });
+  if (closeBtn) closeBtn.addEventListener("click", function () { setOpen(false); });
+  if (modeStdBtn) modeStdBtn.addEventListener("click", function () { setMode("standard"); });
+  if (modeSocBtn) modeSocBtn.addEventListener("click", function () { setMode("socratic"); });
+  if (revealBtn) revealBtn.addEventListener("click", function () {
+    var q = st.last_query || (input.value && input.value.trim()) || "请给出本题的完整解析";
+    sendQuery(q, { reveal_answer: true });
+  });
+  form.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var q = input.value.trim();
+    if (!q) return;
+    input.value = "";
+    sendQuery(q, { reveal_answer: false });
+  });
+
+  window.addEventListener("edu:session-ready", function (ev) {
+    var sid = ev && ev.detail && ev.detail.session_id;
+    if (sid && Number(sid) !== st.session_id) resetForSession(sid);
+  });
+
+  window.EduTutorDrawer = {
+    open: function () { setOpen(true); },
+    close: function () { setOpen(false); },
+    seek: seekPlayer,
+    setMode: setMode
+  };
 })();
 </script>
 </body></html>

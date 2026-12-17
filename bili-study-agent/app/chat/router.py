@@ -15,9 +15,10 @@ P2 问答路由：
 from __future__ import annotations
 
 import json
+import os
 import time
 from collections.abc import AsyncGenerator
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
@@ -282,12 +283,62 @@ async def chat_non_stream(
 from app.chat.sse import map_stream_exception as _map_stream_exception
 from app.chat.sse import sse_line as _sse_line
 
+_AI_ENGINE_V2_SINGLETON: Any | None = None
+
+
+class ChatStreamRequest(RagQueryRequest):
+    """Extended streaming request supporting T07 Socratic/tutoring fields while keeping RagQueryRequest intact."""
+
+    tutor_mode: Literal["standard", "socratic"] = "standard"
+    question_id: str | None = None
+    reveal_answer: bool = False
+    study_context: dict[str, Any] | None = None
+
+
+def _ai_engine_v2_enabled() -> bool:
+    raw = os.getenv("AI_ENGINE_V2_ENABLED", "true").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+def get_ai_engine_v2() -> Any:
+    """Return process-wide EduTutorEngine singleton (overridable via FastAPI dependency_overrides)."""
+    global _AI_ENGINE_V2_SINGLETON
+    if _AI_ENGINE_V2_SINGLETON is None:
+        from app.ai_engine.audit_writer import AsyncAuditWriter
+        from app.ai_engine.graph import EduTutorEngine
+        from app.ai_engine.harness import EduHarness
+        from app.ai_engine.retrievers import MultiSourceRetriever
+        from app.ai_engine.semantic_cache import SemanticCache
+        from app.ai_engine.socratic_skill import SocraticSkill
+
+        audit_writer = AsyncAuditWriter()
+        harness = EduHarness(
+            semantic_cache=SemanticCache(),
+            retriever=MultiSourceRetriever(),
+            audit_writer=audit_writer,
+        )
+        _AI_ENGINE_V2_SINGLETON = EduTutorEngine(
+            harness=harness,
+            socratic_skill=SocraticSkill(),
+        )
+    return _AI_ENGINE_V2_SINGLETON
+
+
+def _safe_opt_int(val: Any) -> int | None:
+    if val is None or isinstance(val, bool) or val == "":
+        return None
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return None
+
 
 @router.post("/stream")
 async def chat_stream_sse(
-    req: RagQueryRequest,
+    req: ChatStreamRequest,
     user: CurrentUser = Depends(get_current_user),
     request: Request = None,  # FastAPI 注入 Request 实例（特殊类型，忽略默认值）
+    ai_engine_v2: Any = Depends(get_ai_engine_v2),
 ):
     """
     SSE 流式问答（帧形状由 tests/test_sse_envelope_contract.py 钉死，改动=破坏性变更）：
@@ -323,6 +374,59 @@ async def chat_stream_sse(
         tid = set_trace_context(session_id=getattr(req, "session_id", None))
         if request is not None:
             request.state.trace_id = tid  # 穿透 BaseHTTPMiddleware context 隔离，写回 X-Trace-Id
+
+        # T07: AI_ENGINE_V2_ENABLED (default true) routes course-scoped SSE into EduTutorEngine;
+        # set AI_ENGINE_V2_ENABLED=false to keep the legacy chain as T16 ablation baseline.
+        sc_dict = req.study_context if isinstance(req.study_context, dict) else {}
+        effective_ctx_id = req.study_context_id or (
+            str(sc_dict.get("study_context_id")).strip() if sc_dict.get("study_context_id") else None
+        )
+        if _ai_engine_v2_enabled() and (effective_ctx_id or sc_dict):
+            effective_mode = str(sc_dict.get("tutor_mode") or req.tutor_mode or "standard").strip().lower()
+            effective_qid = req.question_id or (
+                str(sc_dict.get("question_id")).strip() if sc_dict.get("question_id") else None
+            )
+            effective_reveal = bool(req.reveal_answer or sc_dict.get("reveal_answer"))
+            req_series = _safe_opt_int(sc_dict.get("series_id"))
+            req_session = _safe_opt_int(sc_dict.get("session_id"))
+            req_video = _safe_opt_int(sc_dict.get("video_id"))
+
+            v2_aiter = ai_engine_v2.stream_turn(
+                query=req.query,
+                user_id=user.user_id,
+                role=user.role,
+                study_context_id=effective_ctx_id,
+                session_id=req_session if not effective_ctx_id else None,
+                chat_session_id=req.session_id,
+                requested_series_id=req_series,
+                requested_session_id=req_session,
+                requested_video_id=req_video,
+                tutor_mode=effective_mode,
+                question_id=effective_qid,
+                reveal_answer=effective_reveal,
+                top_k=max(1, min(6, int(req.final_max_k or 6))),
+            )
+            first_ev = await anext(v2_aiter)
+
+            async def _v2_gen() -> AsyncGenerator[bytes, None]:
+                yield _sse_line(first_ev.event, first_ev.data)
+                try:
+                    async for ev in v2_aiter:
+                        yield _sse_line(ev.event, ev.data)
+                except Exception as exc:  # noqa: BLE001
+                    code, msg = _map_stream_exception(exc)
+                    logger.warning(f"[P2 stream v2] mid-stream error: {code} {msg} ({exc})")
+                    yield _sse_line(SseEventType.ERROR.value, {"code": code, "message": msg})
+
+            return StreamingResponse(
+                _guard_stream_internal(_v2_gen(), role_allows_internal(getattr(user, "role", None))),
+                media_type="text/event-stream",
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Connection": "keep-alive",
+                    "X-Accel-Buffering": "no",
+                },
+            )
 
         # R02 执行体开关：默认走 LangGraph 图；False 回退旧路径（契约同构，前端零改动）
         # StudyContext currently requires retrieval to stay inside the exact authorized course.

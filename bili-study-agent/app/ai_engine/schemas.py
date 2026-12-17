@@ -112,6 +112,24 @@ class EvidenceChunk(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+class VerifiedCitation(BaseModel):
+    """Server-authoritative [E1..E6] citation expanded deterministically from EvidenceChunk."""
+
+    model_config = ConfigDict(frozen=True)
+
+    evidence_id: str = Field(min_length=2, max_length=8)
+    video_id: int | None = None
+    start_seconds: float | None = Field(default=None, ge=0.0)
+    end_seconds: float | None = Field(default=None, ge=0.0)
+    start_ms: int | None = Field(default=None, ge=0)
+    end_ms: int | None = Field(default=None, ge=0)
+    source_window_id: int | None = Field(default=None, ge=0)
+    quote: str = Field(default="")
+    title: str | None = None
+    source: str = Field(default="milvus_hybrid")
+    chunk_id: str | None = None
+
+
 class AuditRecord(BaseModel):
     """Structured audit log entry persisted asynchronously to ai_engine_audit_log."""
 
