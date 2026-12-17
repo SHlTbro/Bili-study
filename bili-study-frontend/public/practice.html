@@ -522,6 +522,39 @@ footer{color:var(--ink-faint);font-size:11px;margin-top:26px;line-height:1.7;bor
   *{transition-duration:.01ms!important;animation-duration:.01ms!important}
 }
 </style>
+<style id="bloom-t10-css">
+/* ===== T10: 布鲁姆分层视频精练 + 概念误区诊断卡 + 变式巩固闭环 ===== */
+#bloom-real{margin-top:26px}
+.bl-card{background:var(--ht-fff);border-radius:var(--radius-xl);box-shadow:var(--clay-shadow-raised);padding:20px;margin-top:12px}
+.bl-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.bl-tier{display:inline-flex;align-items:center;gap:5px;border-radius:var(--radius-pill);padding:4px 12px;font-size:12px;font-weight:800;background:var(--candy-purple-soft);color:var(--text-strong)}
+.bl-tier.remember{background:var(--candy-blue-soft)}
+.bl-tier.understand{background:var(--candy-green-soft)}
+.bl-tier.apply{background:var(--candy-orange-soft)}
+.bl-tier.analyze{background:var(--candy-purple-soft)}
+.bl-nav{margin-left:auto;display:flex;gap:8px;align-items:center}
+.bl-stem{font-size:17px;font-weight:800;line-height:1.55;margin-bottom:16px;color:var(--text-strong)}
+.bl-diag{margin-top:16px;border-radius:var(--radius-lg);padding:18px;box-shadow:var(--clay-shadow-light)}
+.bl-diag.wrong{background:var(--error-bg);border:2px solid var(--error-border)}
+.bl-diag.ok{background:var(--candy-green-soft);border:2px solid rgba(78,126,66,.35)}
+.bl-diag-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.bl-misc-badge{display:inline-flex;align-items:center;gap:5px;border-radius:var(--radius-pill);padding:4px 11px;font-size:12px;font-weight:800;background:var(--candy-orange-soft);color:var(--candy-red)}
+.bl-lat-badge{margin-left:auto;font-size:11px;font-weight:800;border-radius:var(--radius-pill);padding:3px 10px;background:var(--ht-fff);color:var(--text-muted);box-shadow:var(--clay-shadow-light)}
+.bl-diag-title{font-size:15px;font-weight:800;color:var(--text-strong);margin-bottom:6px}
+.bl-diag-hint{font-size:13px;line-height:1.65;color:var(--text-strong);margin-bottom:10px}
+.bl-quote{background:var(--ht-fff);border-left:4px solid var(--candy-blue);border-radius:0 12px 12px 0;padding:10px 14px;font-size:12.5px;line-height:1.65;color:var(--text-strong);margin-bottom:12px;white-space:pre-wrap}
+.bl-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+.bl-btn-jump,.bl-btn-var{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:10px 16px;border-radius:var(--radius-btn);font-size:13px;font-weight:800;border:0;text-decoration:none}
+.bl-btn-jump{background:var(--candy-blue-soft);color:var(--text-strong);box-shadow:var(--clay-shadow-light)}
+.bl-btn-jump:hover{background:var(--candy-blue);color:var(--ht-fff)}
+.bl-btn-var{background:var(--cta-coral);color:var(--cta-text);box-shadow:var(--clay-shadow-press-coral)}
+.bl-btn-var:disabled{opacity:.5;cursor:not-allowed}
+.bl-variant-box{margin-top:18px;border-top:2px dashed var(--candy-purple);padding-top:16px}
+.bl-var-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.bl-pool-badge{font-size:11px;font-weight:800;border-radius:var(--radius-pill);padding:3px 10px;background:var(--candy-green-soft);color:var(--candy-green-deep)}
+.bl-pool-badge.gen{background:var(--candy-purple-soft);color:var(--candy-purple)}
+.bl-pool-badge.fb{background:var(--candy-orange-soft);color:var(--candy-orange-deep)}
+</style>
 </head>
 <body>
 <button class="gnav-toggle" id="gnavToggle" aria-label="打开导航" aria-expanded="false">菜单</button>
@@ -835,6 +868,22 @@ for i, v in enumerate(nums):
         <div class="sec-h" style="margin-top:26px">学习进度 <span class="tag" id="vocabProgTag"></span></div>
         <div id="vocabProg"></div>
       </div>
+
+      <!-- ⑤-B 布鲁姆分层视频精练（T10 登录态注入）-->
+      <section id="bloom-real" class="hid" aria-label="布鲁姆分层视频精练">
+        <div class="sec-h" style="margin-top:26px">布鲁姆分层视频精练 <span class="tag">O(1) 错因诊断 · 原片跳播 · 变式巩固</span></div>
+        <div class="wb-filter" role="group" aria-label="布鲁姆认知层级筛选">
+          <button type="button" class="pill on" data-bloom="">全部层级</button>
+          <button type="button" class="pill" data-bloom="remember">记忆 Remember</button>
+          <button type="button" class="pill" data-bloom="understand">理解 Understand</button>
+          <button type="button" class="pill" data-bloom="apply">应用 Apply</button>
+          <button type="button" class="pill" data-bloom="analyze">分析 Analyze</button>
+          <span class="wb-count" id="bloomStatus" role="status" aria-live="polite">正在加载视频精练题目…</span>
+        </div>
+        <div id="bloomQuizCard" class="bl-card">
+          <div class="rev-empty">正在加载已发布的布鲁姆视频题…</div>
+        </div>
+      </section>
 
       <!-- ⑥ 专项练习 · 题型选择（登录态注入）：六题型（含 FILL/DRAG_SORT/MATCH，critique C6-PBI-ITER2-TYPES） -->
       <div id="topic-real" class="hid">
@@ -1651,6 +1700,350 @@ document.querySelectorAll('.judge-opt').forEach(o => o.addEventListener('click',
     });
   }
 
+  /* ================= ⑤ 布鲁姆分层视频精练 · O(1) 诊断 · 同构变式闭环 (T10) ================= */
+  var BL = { level: '', items: [], idx: 0, chosen: null, busy: false, diag: null, variantRes: null, variantChosen: null, variantBusy: false, variantAttempt: null, reqSeq: 0 };
+  var BL_TIER_TEXT = { remember: '记忆 Remember', understand: '理解 Understand', apply: '应用 Apply', analyze: '分析 Analyze' };
+  var BL_MISC_TEXT = {
+    concept_confusion: '概念混淆',
+    condition_omission: '忽略条件',
+    causal_reversal: '因果倒置',
+    overgeneralization: '过度泛化',
+    procedural_slip: '步骤失误'
+  };
+
+  function fmtStamp(sec) {
+    var t = Math.max(0, Math.floor(Number(sec) || 0));
+    return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
+  }
+
+  function buildJumpUrl(jump) {
+    if (!jump || !jump.series_id || !jump.session_id) return '';
+    var p = new URLSearchParams({
+      series_id: String(jump.series_id),
+      session_id: String(jump.session_id),
+      t: String(jump.start_seconds != null ? jump.start_seconds : Math.floor((jump.start_ms || 0) / 1000))
+    });
+    return 'learning.html?' + p.toString();
+  }
+
+  function loadBloomQuestions(level) {
+    var seq = ++BL.reqSeq;
+    BL.level = level || '';
+    BL.idx = 0;
+    BL.chosen = null;
+    BL.diag = null;
+    BL.variantRes = null;
+    BL.variantChosen = null;
+    BL.variantAttempt = null;
+    setText('bloomStatus', '加载中…');
+    var qs = new URLSearchParams({ page: '1', page_size: '20' });
+    if (BL.level) qs.set('bloom_level', BL.level);
+    EAPI.get('/api/interactive/quiz/bloom/questions?' + qs.toString())
+      .then(function (d) {
+        if (seq !== BL.reqSeq) return;
+        BL.items = (d && Array.isArray(d.items)) ? d.items : [];
+        setText('bloomStatus', '共 ' + BL.items.length + ' 道已发布精练题');
+        renderBloomCard();
+      })
+      .catch(function (err) {
+        if (seq !== BL.reqSeq) return;
+        BL.items = [];
+        setText('bloomStatus', '加载失败');
+        if ($$('bloomQuizCard')) {
+          $$('bloomQuizCard').innerHTML = '<div class="rev-empty">' + esc((err && err.message) || '布鲁姆精练题加载失败，请稍后重试') + '</div>';
+        }
+      });
+  }
+
+  function buildOptionListHtml(options, attrName, extraClass, chosen, verdict) {
+    return (options || []).map(function (o) {
+      var cls = 'opt ' + extraClass;
+      if (verdict) {
+        if (o.label === verdict.correct_option) cls += ' correct';
+        else if (!verdict.is_correct && o.label === verdict.selected_option) cls += ' wrong';
+      } else if (chosen === o.label) {
+        cls += ' correct';
+      }
+      return '<button class="' + cls + '" type="button" ' + attrName + '="' + esc(o.label) + '"' + (verdict ? ' disabled' : '') + '>' +
+        '<span class="key">' + esc(o.label) + '</span><span>' + esc(o.content) + '</span></button>';
+    }).join('');
+  }
+
+  function renderBloomCard() {
+    var card = $$('bloomQuizCard');
+    if (!card) return;
+    if (!BL.items.length) {
+      card.innerHTML = '<div class="rev-empty">当前认知层级下暂无已审核发布的视频精练题。</div>';
+      return;
+    }
+    if (BL.idx >= BL.items.length) BL.idx = 0;
+    if (BL.idx < 0) BL.idx = BL.items.length - 1;
+    var q = BL.items[BL.idx];
+    var tierCls = esc(q.bloom_level || 'understand');
+    var tierLbl = BL_TIER_TEXT[q.bloom_level] || q.bloom_level;
+    var optsHtml = buildOptionListHtml(q.options, 'data-bl-opt', 'bl-opt', BL.chosen, BL.diag);
+
+    card.innerHTML =
+      '<div class="bl-head">' +
+        '<span class="bl-tier ' + tierCls + '">' + esc(tierLbl) + '</span>' +
+        '<span class="demo-note" style="margin:0">第 ' + (BL.idx + 1) + ' / ' + BL.items.length + ' 题 · 原片锚点 ' + fmtStamp(q.start_seconds) + '</span>' +
+        '<div class="bl-nav">' +
+          '<button class="redo" type="button" id="blPrevBtn"' + (BL.items.length <= 1 ? ' disabled' : '') + '>← 上一题</button>' +
+          '<button class="redo" type="button" id="blNextBtn"' + (BL.items.length <= 1 ? ' disabled' : '') + '>下一题 →</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="bl-stem">' + esc(q.stem) + '</div>' +
+      '<div class="options" role="group" aria-label="布鲁姆精练选项">' + optsHtml + '</div>' +
+      '<div style="display:flex;gap:10px;align-items:center">' +
+        (BL.diag ? '' : '<button class="submit" type="button" id="blSubmitBtn">提交并即时诊断</button>') +
+      '</div>' +
+      '<div id="bloomDiagHost"></div>' +
+      '<div id="bloomVariantHost"></div>';
+
+    card.querySelectorAll('[data-bl-opt]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (BL.busy || BL.diag) return;
+        BL.chosen = btn.getAttribute('data-bl-opt');
+        card.querySelectorAll('[data-bl-opt]').forEach(function (x) { x.classList.remove('correct'); });
+        btn.classList.add('correct');
+      });
+    });
+    if ($$('blPrevBtn')) $$('blPrevBtn').addEventListener('click', function () {
+      BL.idx = (BL.idx - 1 + BL.items.length) % BL.items.length;
+      BL.chosen = null; BL.diag = null; BL.variantRes = null; BL.variantChosen = null; BL.variantAttempt = null;
+      renderBloomCard();
+    });
+    if ($$('blNextBtn')) $$('blNextBtn').addEventListener('click', function () {
+      BL.idx = (BL.idx + 1) % BL.items.length;
+      BL.chosen = null; BL.diag = null; BL.variantRes = null; BL.variantChosen = null; BL.variantAttempt = null;
+      renderBloomCard();
+    });
+    if ($$('blSubmitBtn')) $$('blSubmitBtn').addEventListener('click', submitBloomChoice);
+    if (BL.diag) renderBloomDiagnosis();
+    if (BL.variantRes) renderBloomVariant();
+  }
+
+  function submitBloomChoice() {
+    if (BL.busy || !BL.items.length) return;
+    if (!BL.chosen) { alert('请先选择一个选项'); return; }
+    var q = BL.items[BL.idx];
+    BL.busy = true;
+    var btn = $$('blSubmitBtn');
+    if (btn) { btn.disabled = true; btn.classList.add('gray'); }
+    EAPI.post('/api/interactive/quiz/bloom/attempts', {
+      question_id: q.question_id,
+      selected_option: BL.chosen
+    }).then(function (res) {
+      BL.busy = false;
+      BL.diag = res;
+      BL.variantRes = null;
+      BL.variantChosen = null;
+      BL.variantAttempt = null;
+      renderBloomCard();
+      loadWrong();
+    }).catch(function (err) {
+      BL.busy = false;
+      if (btn) { btn.disabled = false; btn.classList.remove('gray'); }
+      if ($$('bloomDiagHost')) {
+        $$('bloomDiagHost').innerHTML = '<div class="bl-diag wrong"><div class="bl-diag-title">诊断提交失败</div><div class="bl-diag-hint">' + esc((err && err.message) || '请稍后重试') + '</div></div>';
+      }
+    });
+  }
+
+  function renderBloomDiagnosis() {
+    var host = $$('bloomDiagHost');
+    var d = BL.diag;
+    if (!host || !d) return;
+    var jumpUrl = buildJumpUrl(d.video_jump);
+    var stampText = d.video_jump ? fmtStamp(d.video_jump.start_seconds) : '0:00';
+    var latText = (d.latency_ms != null ? Number(d.latency_ms).toFixed(1) : '—') + ' ms · 0 LLM';
+    if (d.is_correct) {
+      host.innerHTML =
+        '<div class="bl-diag ok" role="status" aria-live="polite">' +
+          '<div class="bl-diag-top">' +
+            '<span class="bl-pool-badge">✓ 回答正确</span>' +
+            '<span class="bl-lat-badge">⚡ ' + esc(latText) + '</span>' +
+          '</div>' +
+          '<div class="bl-diag-title">理解准确，继续挑战下一层级！</div>' +
+          '<div class="bl-diag-hint">' + esc(d.analysis_text || '') + '</div>' +
+          (d.video_jump && d.video_jump.evidence_quote
+            ? '<div class="bl-quote">原片逐字证据（' + esc(stampText) + '）：' + esc(d.video_jump.evidence_quote) + '</div>'
+            : '') +
+          (jumpUrl
+            ? '<div class="bl-actions"><a class="bl-btn-jump" href="' + esc(jumpUrl) + '">▶ 跳回原片 ' + esc(stampText) + ' 精讲</a></div>'
+            : '') +
+        '</div>';
+      return;
+    }
+
+    var miscName = BL_MISC_TEXT[d.misconception_type] || d.misconception_type || '待进一步定位';
+    var jumpHtml = jumpUrl
+      ? '<a class="bl-btn-jump" id="blJumpVideoLink" href="' + esc(jumpUrl) + '">▶ 一键跳回原片 ' + esc(stampText) + ' 讲解片段</a>'
+      : '<span class="demo-note">暂无对应视频跳播坐标</span>';
+    host.innerHTML =
+      '<div class="bl-diag wrong" role="status" aria-live="polite">' +
+        '<div class="bl-diag-top">' +
+          '<span class="bl-misc-badge">误区归因：' + esc(miscName) + '</span>' +
+          '<span class="bl-lat-badge">⚡ O(1) ' + esc(latText) + '</span>' +
+        '</div>' +
+        '<div class="bl-diag-title">' + esc(d.misconception_label || ('误选干扰项 ' + d.selected_option + '（标准答案 ' + d.correct_option + '）')) + '</div>' +
+        '<div class="bl-diag-hint"><strong>纠偏提示：</strong>' + esc(d.remediation_hint || d.analysis_text || '请对照原片证据片段重新梳理前提条件。') + '</div>' +
+        (d.video_jump && d.video_jump.evidence_quote
+          ? '<div class="bl-quote">原片逐字证据（' + esc(stampText) + '）：' + esc(d.video_jump.evidence_quote) + '</div>'
+          : '') +
+        '<div class="bl-actions">' +
+          jumpHtml +
+          '<button type="button" class="bl-btn-var" id="blVariantBtn">✨ 再练一道同构变式题</button>' +
+        '</div>' +
+      '</div>';
+
+    if ($$('blVariantBtn')) {
+      $$('blVariantBtn').addEventListener('click', fetchVariantForDiagnosis);
+    }
+  }
+
+  function fetchVariantForDiagnosis() {
+    if (!BL.diag || BL.variantBusy) return;
+    BL.variantBusy = true;
+    var btn = $$('blVariantBtn');
+    if (btn) { btn.disabled = true; btn.textContent = '正在匹配/生成同构变式题…'; }
+    var prevTimeout = EAPI.TIMEOUT_MS;
+    EAPI.TIMEOUT_MS = 45000;
+    EAPI.post('/api/interactive/quiz/diagnosis/' + encodeURIComponent(BL.diag.diagnosis_id) + '/variant', {})
+      .then(function (res) {
+        EAPI.TIMEOUT_MS = prevTimeout;
+        BL.variantBusy = false;
+        if (btn) { btn.disabled = false; btn.textContent = '✨ 再练一道同构变式题'; }
+        BL.variantRes = res;
+        BL.variantChosen = null;
+        BL.variantAttempt = null;
+        renderBloomVariant();
+      })
+      .catch(function (err) {
+        EAPI.TIMEOUT_MS = prevTimeout;
+        BL.variantBusy = false;
+        if (btn) { btn.disabled = false; btn.textContent = '✨ 再练一道同构变式题'; }
+        if ($$('bloomVariantHost')) {
+          $$('bloomVariantHost').innerHTML = '<div class="bl-variant-box"><div class="rev-empty">' + esc((err && err.message) || '变式题暂时无法获取') + '</div></div>';
+        }
+      });
+  }
+
+  function renderBloomVariant() {
+    var host = $$('bloomVariantHost');
+    var res = BL.variantRes;
+    if (!host || !res) return;
+    var q = res.variant || res.backup_question;
+    if (!q) {
+      host.innerHTML = '<div class="bl-variant-box"><div class="rev-empty">当前知识点的变式题与备用题均已练完 🎉</div></div>';
+      return;
+    }
+    var isFallback = !!res.fallback;
+    var badgeCls = isFallback ? 'bl-pool-badge fb' : (res.from_pool ? 'bl-pool-badge' : 'bl-pool-badge gen');
+    var badgeText = isFallback
+      ? ('优雅降级备用题 · ' + (res.fallback_reason || 'fallback'))
+      : (res.from_pool ? ('复用池极速命中 · ' + Number(res.latency_ms || 0).toFixed(1) + ' ms') : ('新生成并过 Blind Solver 校验 · Jaccard ' + (res.jaccard_similarity != null ? res.jaccard_similarity : '—')));
+
+    var att = BL.variantAttempt;
+    var optsHtml = buildOptionListHtml(q.options, 'data-bl-vopt', 'bl-v-opt', BL.variantChosen, att);
+
+    var attHtml = '';
+    if (att) {
+      attHtml =
+        '<div class="result ' + (att.is_correct ? 'ok' : 'error') + '" role="status" aria-live="polite" style="margin-top:12px">' +
+          '<span class="big">' + (att.is_correct ? '✓' : '✗') + '</span>' +
+          '<div><div class="t">' + (att.is_correct ? '变式巩固通过！' : ('回答有误 · 正确答案 ' + esc(att.correct_option))) + '</div>' +
+          '<div class="d">' + esc(att.analysis_text || '') + '</div></div>' +
+        '</div>';
+    }
+
+    host.innerHTML =
+      '<div class="bl-variant-box">' +
+        '<div class="bl-var-meta">' +
+          '<span class="' + badgeCls + '">' + esc(badgeText) + '</span>' +
+          (q.bloom_level ? '<span class="bl-tier ' + esc(q.bloom_level) + '">' + esc(BL_TIER_TEXT[q.bloom_level] || q.bloom_level) + '</span>' : '') +
+        '</div>' +
+        '<div class="bl-stem">' + esc(q.stem) + '</div>' +
+        '<div class="options" role="group" aria-label="同构变式题选项">' + optsHtml + '</div>' +
+        (att ? '' : '<button class="submit" type="button" id="blVariantSubmitBtn">提交变式作答</button>') +
+        attHtml +
+      '</div>';
+
+    host.querySelectorAll('[data-bl-vopt]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (BL.variantAttempt) return;
+        BL.variantChosen = btn.getAttribute('data-bl-vopt');
+        host.querySelectorAll('[data-bl-vopt]').forEach(function (x) { x.classList.remove('correct'); });
+        btn.classList.add('correct');
+      });
+    });
+    if ($$('blVariantSubmitBtn')) {
+      $$('blVariantSubmitBtn').addEventListener('click', submitVariantChoice);
+    }
+  }
+
+  function submitVariantChoice() {
+    if (!BL.variantRes || BL.variantAttempt) return;
+    if (!BL.variantChosen) { alert('请先选择变式题选项'); return; }
+    var btn = $$('blVariantSubmitBtn');
+    if (btn) { btn.disabled = true; btn.classList.add('gray'); }
+    var req;
+    if (BL.variantRes.variant) {
+      req = EAPI.post('/api/interactive/quiz/variants/' + encodeURIComponent(BL.variantRes.variant.variant_id) + '/attempts', {
+        selected_option: BL.variantChosen,
+        diagnosis_id: BL.diag ? BL.diag.diagnosis_id : null
+      });
+    } else if (BL.variantRes.backup_question) {
+      var bq = BL.variantRes.backup_question;
+      if (bq.is_v2 === false && bq.custom_code) {
+        req = EAPI.post('/api/interactive/quiz/submit', {
+          question_id: bq.question_id,
+          custom_code: bq.custom_code,
+          question_type: 'SINGLE',
+          answer: BL.variantChosen,
+          attempt_id: newAttemptId(),
+          time_spent_sec: 1
+        }).then(function (sr) {
+          var m = String(sr.explain_text || '').match(/正确答案是\s*([ABCD])/);
+          return {
+            selected_option: BL.variantChosen,
+            is_correct: !!sr.is_correct,
+            correct_option: sr.is_correct ? BL.variantChosen : (m ? m[1] : '—'),
+            analysis_text: sr.explain_text || ''
+          };
+        });
+      } else {
+        req = EAPI.post('/api/interactive/quiz/bloom/attempts', {
+          question_id: bq.question_id,
+          selected_option: BL.variantChosen
+        });
+      }
+    } else {
+      return;
+    }
+    req.then(function (att) {
+      BL.variantAttempt = att;
+      renderBloomVariant();
+    }).catch(function (err) {
+      if (btn) { btn.disabled = false; btn.classList.remove('gray'); }
+      alert((err && err.message) || '变式提交失败，请重试');
+    });
+  }
+
+  function initBloomPractice() {
+    var sec = $$('bloom-real');
+    if (!sec) return;
+    sec.classList.remove('hid');
+    sec.querySelectorAll('.pill[data-bloom]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        sec.querySelectorAll('.pill[data-bloom]').forEach(function (x) { x.classList.remove('on'); });
+        btn.classList.add('on');
+        loadBloomQuestions(btn.getAttribute('data-bloom') || '');
+      });
+    });
+    loadBloomQuestions('');
+  }
+
   /* ================= 初始化 ================= */
   function init() {
     hideQuizDemo();                 // 复习会话切真实层
@@ -1667,6 +2060,7 @@ document.querySelectorAll('.judge-opt').forEach(o => o.addEventListener('click',
     bindVocabControls();
     bindTopicControls();
     loadBanks();
+    initBloomPractice();
 
     if (pilotLoopId) startReview({ type: null });
 

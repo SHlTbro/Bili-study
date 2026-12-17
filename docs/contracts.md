@@ -29,10 +29,11 @@
     - `POST /api/admin/kg/series/{series_id}/edges` / `PATCH /api/admin/kg/series/{series_id}/edges/{edge_id}` / `DELETE /api/admin/kg/series/{series_id}/edges/{edge_id}` (`ADMIN`/`MANAGER`): cycle-guarded teacher calibration; cycle conflicts fail closed with HTTP `409`, `"code": "40910"` (`KG_PREREQUISITE_CYCLE`), and `data: {"cycle_path": [...]}` even when `DEBUG=false`.
     - `GET /api/kg/series/{series_id}/concepts/{kp_code}/upstream?max_hops=4`: read-only `1..4` hop upstream prerequisite subgraph (`source: "neo4j" | "mysql_fallback"`).
 - **Mastery & Spaced Repetition (T13)**: Isolated under `/api/review/mastery/*` so legacy `/api/courses/{id}/reviews` remains untouched.
-- **Bloom Exercise Companion Tables (`deploy/migrations/001_bloom_meta.sql`, `002_bloom_review_status.sql`, T08–T10)**: Purely additive MySQL 8 (`utf8mb4_0900_ai_ci`) tables keeping legacy `question` untouched:
+- **Bloom Exercise Companion Tables (`deploy/migrations/001_bloom_meta.sql`, `002_bloom_review_status.sql`, `004_diagnosis_variant.sql`, T08–T10)**: Purely additive MySQL 8 (`utf8mb4_0900_ai_ci`) tables keeping legacy `question` untouched:
   - `question_bloom_meta` (`question_id` PK/FK, `video_id` FK, `artifact_sha256`, `bloom_level`, `source_window_id`, `node_id`, `start_ms`, `end_ms`, `evidence_quote`, `distractor_misconceptions_json`, `critic_scores_json`, `blind_solver_passed`, `generator_model`, `review_status`, `reviewer_user_id`, `reviewed_at`)
   - `quiz_attempt_diagnosis` (`id`, `user_id` FK, `question_id` FK, `video_id` FK, `selected_option`, `is_correct`, `misconception_type`, `misconception_label`, `remediation_hint`, `jump_start_ms`, `jump_end_ms`)
   - `variant_question_pool` (`id`, `base_question_id` FK, `video_id` FK, `target_misconception_type`, `bloom_level`, `source_window_id`, `start_ms`, `end_ms`, `stem`, `options_json`, `answer_option`, `analysis_text`, `status`)
+  - `variant_question_attempt` (`id`, `user_id` FK, `variant_id` FK, `diagnosis_id` FK nullable, `selected_option`, `is_correct`, `created_at`)
   - `exercise_generation_audit` (`id`, `video_id` FK, `artifact_sha256`, `run_id`, `pipeline_variant`, `bloom_level`, `source_window_id`, `decision`, `reject_stage`, `reject_reason`, `attempt_no`, `critic_scores_json`, `candidate_payload_json`, `generator_model`)
 - **EduHarness Audit Table (`ai_engine_audit_log`, T06)**: Incremental MySQL table created idempotently by `app/ai_engine/audit_writer.py:ensure_audit_schema()`; stores async batched `AuditRecord` rows (`audit_id`, `user_id`, `role_bucket`, `series_id`, `session_id`, `video_id`, `artifact_sha256`, `tutor_mode`, `route_tier`, `cache_layer`, `retrieved_count`, `citation_count`, `llm_tokens`, `latency_ms`, `degraded_reason`, `error_code`, `created_at`) without modifying legacy 40 tables.
 - **Health Readiness (`GET /health/ready`)**: Verifies the 5 active VM stores (MySQL, Milvus, MinIO, Neo4j, Redis).
@@ -45,7 +46,16 @@
   - `PATCH /api/admin/video-knowledge/exercises/{question_id}/review`: Transitions `question_bloom_meta.review_status` (`auto_verified -> teacher_approved | teacher_rejected`) and `quiz_question_publication.review_status` (`DRAFT -> PUBLISHED | REJECTED`). Same-target retry is idempotent (`200`), cross-terminal conflict returns `409`, and non-V2 questions return `404`.
 - Bounded slot verification (`verify_question_slot()`): max `4` attempts per slot (`1` initial + `2` local repairs + `1` alternate `SourceWindow` retry); two-stage Blind Solver (`ModelTier.FAST`, permuted option inverse mapping with `confidence >= 0.75` + context-free shortcut leak check for `apply`/`analyze`) and three-dimensional Critic (`ModelTier.STRONG`) with server-computed `hard_passed()` (`faithfulness >= 4`, `uniqueness >= 4`, `bloom_alignment >= 4`, `predicted_bloom == target_bloom`).
 
-## 5. Branch & Write-Lock Contract
+## 5. Learner O(1) Diagnosis & Variant Pool API (T10)
+
+- All learner endpoints live under `/api/interactive/quiz` with `get_current_user` authorization and course-enrollment scoping, strictly gating V2 questions by `quiz_question_publication.review_status = 'PUBLISHED'` AND `question_bloom_meta.review_status = 'teacher_approved'`:
+  - `GET /api/interactive/quiz/bloom/questions`: Paginated Bloom-tiered (`remember` / `understand` / `apply` / `analyze`) V2 questions with video anchor metadata (`video_id`, `session_id`, `series_id`, `start_seconds`), omitting answers, analyses, and distractor misconceptions.
+  - `POST /api/interactive/quiz/bloom/attempts`: Grades a V2 attempt in O(1) (`< 30ms`, 0 LLM) via `distractor_misconceptions_json[selected_option]`, persists `quiz_attempt_diagnosis`, updates `quiz_wrong_book` when incorrect, and returns `video_jump` + reserved `remediation_path: null` (T13 hook).
+  - `POST /api/interactive/quiz/diagnosis/{diagnosis_id}/variant`: Checks `variant_question_pool` excluding variants already attempted by the current user (`variant_question_attempt`), returning pooled hits in `< 30ms` (`from_pool: true`). On miss, generates an isomorphic draft (`ModelTier.STRONG`), enforces `compute_stem_jaccard(base_stem, variant_stem) < 0.45` and 1-round permuted `BlindSolver` verification (`ModelTier.FAST`) before pooling (`from_pool: false`). On timeout, duplicate stem, or solver rejection, degrades gracefully with HTTP `200` (`fallback: true`, `fallback_reason`) and an unseen `PUBLISHED` backup question on the same `kp_code` or `video_id`.
+  - `POST /api/interactive/quiz/variants/{variant_id}/attempts`: Grades a learner's variant attempt and records `variant_question_attempt` for per-student deduplication.
+- Student `practice.html` jump-back links target `learning.html?series_id={series_id}&session_id={session_id}&t={start_seconds}` aligned with `video-learning.js`.
+
+## 6. Branch & Write-Lock Contract
 
 - All feature branches fork from latest `origin/dev` as `feat/t<NN>-<slug>` with branch stack depth `<= 2`.
 - Every GitHub Issue declares `Allowed write paths`. Before PR merge, `scripts/check_branch_scope.py` verifies `git diff --name-only origin/dev...HEAD` stays strictly inside those declared paths.
