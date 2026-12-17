@@ -11,9 +11,11 @@
 
 ## 2. Chat SSE Stream (`POST /api/chat/stream`)
 
-- Request body includes `query` and optional `study_context` (`series_id`, `session_id`, `video_id`, `hint_level`).
-- Event sequence: `event: start | retrieval | token | done | error`.
-- `token` frames accumulate `delta`; `retrieval` frames expose verified citations bound to `SourceWindow` timestamps (`video_id`, `start_ms`, `end_ms`); `done` carries latency, path (`L0`/`L1`/`L2`), and token usage.
+- Request body includes `query`, optional `study_context_id` / `study_context` (`series_id`, `session_id`, `video_id`, `hint_level`, `tutor_mode`, `question_id`, `reveal_answer`), and optional top-level `tutor_mode` (`"standard"` | `"socratic"`), `question_id`, `reveal_answer`.
+- Runtime switch `AI_ENGINE_V2_ENABLED` (default `"true"`) routes course-scoped SSE requests through `EduTutorEngine` (`app/ai_engine/graph.py`); setting `"false"` preserves the legacy chain as the T16 ablation baseline.
+- Event sequence: `event: start | retrieval | token | done | error` (frozen 5-event envelope; `done` wraps `{code: 0, message: "ok", data}`).
+- `token` frames accumulate `delta` through a 48-character lookahead guard (`EvidenceStreamFilter` + `SocraticStreamGuard`), keeping streamed text identical to final `done` text.
+- `retrieval` & `done.data` expose verified `[E1..E6]` `citations` (`evidence_id`, `video_id`, `start_seconds`, `end_seconds`, `start_ms`, `end_ms`, `source_window_id`, `quote`), `route_tier` (`L0`/`L1`/`L2`), `cache_hit`, `hint_level` (`1`/`2`/`3` in Socratic mode, backed by Redis Hash `edu:socratic:{user_id}:{session_id}:{question_id}` with TTL `1800s`), `ungrounded_stripped`, and `metrics` (`latency_ms`, `llm_tokens`, `rerank_top1`, `socratic_redacted`, `retry_count`).
 - Chat history endpoints return an array in `data`.
 
 ## 3. Core Database & Graph Boundaries

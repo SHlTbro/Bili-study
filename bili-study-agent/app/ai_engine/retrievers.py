@@ -352,6 +352,17 @@ class RetrievalResult:
     recovered_from_transcript: bool = False
     latency_ms: float = 0.0
     channel_stats: dict[str, Any] = field(default_factory=dict)
+    top1_rerank_score: float | None = None
+
+
+def normalize_rerank_score(score: float, *, backend: str = "") -> float:
+    """Normalize raw cross-encoder logits to [0, 1] while preserving already-normalized scores."""
+    if not math.isfinite(score):
+        return 0.0
+    if backend == "local_gpu" or score < 0.0 or score > 1.0:
+        clipped = max(-30.0, min(30.0, float(score)))
+        return round(1.0 / (1.0 + math.exp(-clipped)), 6)
+    return round(max(0.0, min(1.0, float(score))), 6)
 
 
 class MultiSourceRetriever:
@@ -506,6 +517,21 @@ class MultiSourceRetriever:
             )
         return out
 
+    async def search_chapters(
+        self,
+        query: str,
+        scope: StudyScope,
+        *,
+        preloaded_chapters: list[dict[str, Any]] | None = None,
+        limit: int = 2,
+    ) -> list[EvidenceChunk]:
+        return await self._search_chapters(
+            query,
+            scope,
+            preloaded_chapters=preloaded_chapters,
+            limit=limit,
+        )
+
     async def retrieve(
         self,
         query: str,
@@ -514,6 +540,7 @@ class MultiSourceRetriever:
         top_k: int = 5,
         candidate_k: int = 20,
         query_vector: list[float] | None = None,
+        skip_rerank: bool = False,
     ) -> RetrievalResult:
         t0 = time.perf_counter()
         degraded_reasons: list[str] = []
@@ -593,9 +620,10 @@ class MultiSourceRetriever:
         )
         combined = scoped_chunks + chapter_chunks
 
-        # 6) GPU-guarded Rerank (skip if <= 1 doc or already BM25 recovered with deterministic scores)
+        # 6) GPU-guarded Rerank (skip if <= 1 doc, skip_rerank, or already BM25 recovered)
         final_chunks = combined[:top_k]
-        if len(combined) > 1 and not recovered:
+        top1_rerank_score: float | None = None
+        if len(combined) > 1 and not recovered and not skip_rerank:
             try:
                 rr = await self._get_reranker().rerank(
                     query,
@@ -607,16 +635,25 @@ class MultiSourceRetriever:
                 scored_pairs = [
                     (
                         c.model_copy(update={"score": round(float(s), 6)}),
-                        float(s),
+                        normalize_rerank_score(float(s), backend=rr.backend),
                     )
                     for c, s in zip(combined[: rr.evaluated_count], rr.scores)
                 ]
                 scored_pairs.sort(key=lambda pair: -pair[1])
+                if scored_pairs:
+                    top1_rerank_score = scored_pairs[0][1]
                 final_chunks = [pair[0] for pair in scored_pairs[:top_k]]
             except Exception as exc:  # noqa: BLE001
                 logger.warning("[MultiSourceRetriever] Reranker failed, keeping fusion order: {}", exc)
                 degraded_reasons.append("rerank:exception_passthrough")
                 final_chunks = combined[:top_k]
+        elif len(combined) == 1 and not recovered and not skip_rerank:
+            try:
+                rr = await self._get_reranker().rerank(query, [combined[0].content], top_k=1)
+                if rr.scores:
+                    top1_rerank_score = normalize_rerank_score(float(rr.scores[0]), backend=rr.backend)
+            except Exception:  # noqa: BLE001
+                pass
 
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
         return RetrievalResult(
@@ -632,4 +669,5 @@ class MultiSourceRetriever:
                 "chapter_hits": len(chapter_chunks),
                 "recovered_from_transcript": recovered,
             },
+            top1_rerank_score=top1_rerank_score,
         )
