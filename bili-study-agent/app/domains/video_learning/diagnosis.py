@@ -632,6 +632,69 @@ async def list_bloom_questions(
     return BloomQuestionListResponse(items=items, total=total, page=page, page_size=page_size)
 
 
+async def _sync_mastery_and_remediation(
+    *,
+    user_id: int,
+    series_id: int | None,
+    question_id: int,
+    bloom_level: str | None,
+    is_correct: bool,
+    event_type: Literal["quiz_attempt", "variant_attempt"],
+    need_remediation: bool,
+) -> list[dict[str, Any]] | None:
+    """Update BKT+FSRS and build remediation path on exact kp_code match; degrade to None."""
+    if series_id is None:
+        return None
+    try:
+        kp_rows = await _fresh_fetch_all(
+            "SELECT knowledge_code FROM quiz_question_kp WHERE question_id = %s",
+            (int(question_id),),
+        )
+        codes = sorted({str(r["knowledge_code"]).strip() for r in kp_rows if r.get("knowledge_code")})
+        if not codes:
+            return None
+        placeholders = ",".join(["%s"] * len(codes))
+        matched = await _fresh_fetch_one(
+            f"SELECT kp_code FROM kg_knowledge_point "
+            f"WHERE series_id = %s AND kp_code IN ({placeholders}) "
+            f"ORDER BY topo_level ASC, kp_code ASC LIMIT 1",
+            (int(series_id), *codes),
+        )
+        if not matched or str(matched["kp_code"]) not in codes:
+            return None
+        kp_code = str(matched["kp_code"])
+
+        from app.domains.review.mastery.router import (
+            build_remediation_for_user,
+            record_mastery_event,
+        )
+        from app.domains.review.mastery.schemas import MasteryEventRequest
+
+        await record_mastery_event(
+            user_id=int(user_id),
+            req=MasteryEventRequest(
+                series_id=int(series_id),
+                kp_code=kp_code,
+                event_type=event_type,
+                is_correct=is_correct,
+                hint_level=0,
+                bloom_level=bloom_level,
+            ),
+            verify_kp_exists=False,
+        )
+        if not need_remediation:
+            return None
+        path = await build_remediation_for_user(
+            user_id=int(user_id),
+            series_id=int(series_id),
+            kp_code=kp_code,
+        )
+        return [clip.model_dump(mode="json") for clip in path.clips] if path.clips else None
+    except Exception as exc:  # noqa: BLE001
+        _logger.warning("Mastery/remediation hook degraded (qid=%s): %s: %s", question_id, type(exc).__name__, exc)
+        return None
+
+
 async def submit_bloom_attempt(
     user_id: int,
     payload: BloomAttemptRequest,
@@ -640,7 +703,7 @@ async def submit_bloom_attempt(
     t0 = time.perf_counter()
     row = await _fresh_fetch_one(
         "SELECT q.id AS question_id, q.question_code, q.answer_text, q.analysis_text, "
-        "qp.subject_code, m.video_id, m.start_ms, m.end_ms, m.evidence_quote, "
+        "qp.subject_code, m.video_id, m.bloom_level, m.start_ms, m.end_ms, m.evidence_quote, "
         "m.distractor_misconceptions_json, sa.session_id, sc_vid.series_id "
         "FROM question q "
         "JOIN quiz_question_publication qp ON qp.question_id = q.id "
@@ -727,6 +790,17 @@ async def submit_bloom_attempt(
                         (new_count, wb_status, int(old_wrong[0])),
                     )
 
+    series_id_val = int(row["series_id"]) if row.get("series_id") is not None else None
+    remediation_path = await _sync_mastery_and_remediation(
+        user_id=int(user_id),
+        series_id=series_id_val,
+        question_id=int(payload.question_id),
+        bloom_level=str(row["bloom_level"]) if row.get("bloom_level") else None,
+        is_correct=is_correct,
+        event_type="quiz_attempt",
+        need_remediation=not is_correct,
+    )
+
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 3)
     return BloomAttemptDiagnosisResponse(
         diagnosis_id=diagnosis_id,
@@ -741,13 +815,13 @@ async def submit_bloom_attempt(
         video_jump=VideoJumpAnchor(
             video_id=video_id,
             session_id=int(row["session_id"]) if row.get("session_id") is not None else None,
-            series_id=int(row["series_id"]) if row.get("series_id") is not None else None,
+            series_id=series_id_val,
             start_ms=start_ms,
             end_ms=end_ms,
             start_seconds=round(start_ms / 1000.0, 2),
             evidence_quote=str(row.get("evidence_quote") or ""),
         ),
-        remediation_path=None,
+        remediation_path=remediation_path,
         added_to_wrong_book=added_to_wrong_book,
         latency_ms=latency_ms,
     )
@@ -1012,12 +1086,14 @@ async def submit_variant_attempt(
 ) -> VariantAttemptResponse:
     """Grade a learner attempt on a pooled variant question and record it for deduplication."""
     row = await _fresh_fetch_one(
-        "SELECT vp.id, vp.answer_option, vp.analysis_text "
+        "SELECT vp.id, vp.base_question_id, vp.answer_option, vp.analysis_text, "
+        "m.bloom_level, sc_vid.series_id "
         "FROM variant_question_pool vp "
         "JOIN question q ON q.id = vp.base_question_id "
         "JOIN quiz_question_publication qp ON qp.question_id = q.id "
         "JOIN question_bloom_meta m ON m.question_id = q.id "
-        f"WHERE vp.id = %s AND vp.status = 'active' AND {_PUBLISHED_V2_ACCESS_FILTER} LIMIT 1",
+        + _VIDEO_COORD_JOINS
+        + f"WHERE vp.id = %s AND vp.status = 'active' AND {_PUBLISHED_V2_ACCESS_FILTER} LIMIT 1",
         (int(variant_id), int(user_id)),
     )
     if not row:
@@ -1051,6 +1127,16 @@ async def submit_variant_attempt(
             ),
         )
         attempt_id = int(cur.lastrowid)
+
+    await _sync_mastery_and_remediation(
+        user_id=int(user_id),
+        series_id=int(row["series_id"]) if row.get("series_id") is not None else None,
+        question_id=int(row["base_question_id"]),
+        bloom_level=str(row["bloom_level"]) if row.get("bloom_level") else None,
+        is_correct=is_correct,
+        event_type="variant_attempt",
+        need_remediation=False,
+    )
 
     return VariantAttemptResponse(
         attempt_id=attempt_id,

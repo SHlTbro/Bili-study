@@ -12,9 +12,11 @@ from fastapi import APIRouter, Depends, Query
 from app.auth import CurrentUser, get_current_user
 from app.core.resp import ok
 from app.domains.review import service as svc
+from app.domains.review.mastery.router import router as mastery_router
 from app.domains.review.schemas import ReviewCreate
 
 router = APIRouter(tags=["course · 评价"])
+router.include_router(mastery_router)
 
 
 @router.get("/api/courses/{series_id}/reviews", summary="某系列评价列表（分页）")
