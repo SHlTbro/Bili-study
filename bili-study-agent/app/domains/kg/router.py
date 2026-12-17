@@ -16,8 +16,10 @@ from fastapi import APIRouter, Query
 
 from app.core.resp import ok
 from app.domains.kg import service as svc
+from app.domains.kg.calibrate_router import router as calibrate_router
 
 router = APIRouter(tags=["kg · 知识图谱（Neo4j 先修图）"])
+router.include_router(calibrate_router)
 
 
 @router.get("/api/kg/course/{course_id}/path", summary="课程内学习路径（先修图最短路 + 环检测）")
